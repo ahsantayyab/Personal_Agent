@@ -8,7 +8,18 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-IntentKind = Literal["chat", "create_task", "list_tasks", "youtube", "open_website"]
+IntentKind = Literal[
+    "chat",
+    "create_task",
+    "list_tasks",
+    "youtube_search",  # show a numbered list of videos
+    "youtube_play",    # play the top result for a query
+    "play_result",     # "teesra wala chala do": play result N from the last list
+    "media",           # volume / pause / next
+    "open_website",
+    "confirm",         # "haan kar do": approve the waiting card
+    "deny",            # "nahi": cancel the waiting card
+]
 
 KNOWN_SITES = {
     "gmail": ("Gmail", "https://mail.google.com"),
@@ -52,12 +63,64 @@ TOMORROW_RE =re.compile(r"\b(?:tomorrow|kal)\b", re.IGNORECASE)
 TODAY_RE = re.compile(r"\b(?:today|aaj|aj)\b", re.IGNORECASE)
 
 
+YT_SEARCH_VERB_RE = re.compile(r"\b(?:search|dhundo|dhoondo|dhoondho|dhundho|find|dikhao|list)\b", re.IGNORECASE)
+PLAY_VERB_RE = re.compile(
+    r"\b(?:play|chalao|chala\s*do|chla\s*do|lagao|laga\s*do|sunao|suna\s*do|bajao|baja\s*do)\b",
+    re.IGNORECASE,
+)
+MEDIA_THING_RE = re.compile(r"\b(?:songs?|gaana|gana|gaane|gane|music|naat|qawwali|video|nasheed)\b", re.IGNORECASE)
+
+ORDINALS = {
+    1: r"pehla|pehli|pehle|pahla|pahli|first|1st|ek",
+    2: r"dusra|doosra|dusri|doosri|second|2nd|do",
+    3: r"teesra|tisra|teesri|tisri|third|3rd|teen",
+    4: r"chautha|chotha|chauthi|chothi|fourth|4th|char|chaar",
+    5: r"panchwa|paanchwa|panchwan|paanchwan|panchwi|fifth|5th|panch|paanch",
+}
+PLAY_RESULT_RE = re.compile(
+    r"\b(?:(?P<word>" + "|".join(ORDINALS.values()) + r")|(?:number|no\.?|#)\s*(?P<num1>\d)|(?P<num2>\d))\s*"
+    r"(?:wala|wali|wale|number|no\b|result|video|song|gaana)?\b.{0,20}?"
+    r"(?:play|chalao|chala\s*do|chla\s*do|lagao|laga\s*do|kholo|sunao|bajao|wala|wali)",
+    re.IGNORECASE,
+)
+
+VOLUME_RE = re.compile(r"\b(?:volume|awaz|aawaz|awaaz|aavaz|sound|avaz)\b", re.IGNORECASE)
+UP_RE = re.compile(r"\b(?:barhao|barha|badhao|badha|zyada|ziada|zyda|ziyada|up|increase|tez|ooncha|uncha|oonchi|unchi|louder|high)\b", re.IGNORECASE)
+DOWN_RE = re.compile(r"\b(?:kam|kum|ghatao|down|decrease|halka|halki|dheema|dheemi|low|lower|quiet)\b", re.IGNORECASE)
+SOUND_MUTE_RE = re.compile(r"\b(?:mute|band|bnd|off)\b", re.IGNORECASE)
+PERCENT_RE = re.compile(r"\b(\d{1,3})\s*(?:%|percent|fisad)?", re.IGNORECASE)
+PAUSE_RE = re.compile(r"^\W*(?:(?:video|song|gaana|music)\s+)?(?:pause|ruko|roko|rok\s*do|ruk\s*jao|stop|resume|play|chalao|dobara\s+chalao|wapis\s+chalao)(?:\s+(?:karo|kar\s*do|kr\s*do|it|music|video|song|gaana))?\W*$", re.IGNORECASE)
+NEXT_RE = re.compile(r"^\W*(?:next|agla|agli|agle)(?:\s+(?:song|gaana|video|track|wala|chalao|lagao|karo|chala\s*do))*\W*$", re.IGNORECASE)
+PREV_RE = re.compile(r"^\W*(?:previous|prev|pichla|pichli|pichle|peechay\s+wala)(?:\s+(?:song|gaana|video|track|wala|chalao|lagao|karo|chala\s*do))*\W*$", re.IGNORECASE)
+
+YES_RE = re.compile(
+    r"^\W*(?:haan|han|ha|haa|haaan|hn|ji|jee|ji\s+haan|yes|yeah|yep|ok|okay|theek|thik|sure|done|kar\s*do|kardo|krdo|kr\s*do|"
+    r"haan\s+kar\s*do|haan\s+ji|bilkul|zaroor|go\s+ahead|confirm|approve)"
+    r"(?:\s+(?:hai|he|h|kar\s*do|kardo|krdo|ji|please|plz|do|karo|kro|haan|kar\s*lo))*\W*$",
+    re.IGNORECASE,
+)
+NO_RE = re.compile(
+    r"^\W*(?:nahi|nahin|nai|na|no|nope|mat|mat\s+karo|rehne\s+do|rehnay\s+do|cancel|chhoro|chodo|chhor\s*do|reject)"
+    r"(?:\s+(?:karo|kro|do|ji|please|yaar|isay|ise|isko|rehne\s+do|rehnay\s+do|mat\s+karo|cancel\s+karo|thanks))*\W*$",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class Intent:
     kind: IntentKind
     scope: Literal["today", "tomorrow", "upcoming"] | None = None
     site_name: str | None = None
     site_url: str | None = None
+    query: str | None = None
+    number: int | None = None
+    command: str | None = None
+    amount: int | None = None
+    # Filled by the cloud model's understanding (rules leave them empty):
+    title: str | None = None
+    when_text: str | None = None
+    when_iso: str | None = None
+    recurrence: str | None = None
 
 
 def _find_site(text: str) -> tuple[str, str] | None:
@@ -73,9 +136,61 @@ def _find_site(text: str) -> tuple[str, str] | None:
     return None
 
 
-def detect_intent(text: str) -> Intent:
+def _ordinal(match: re.Match[str]) -> int | None:
+    if match.group("num1") or match.group("num2"):
+        return int(match.group("num1") or match.group("num2"))
+    word = match.group("word").lower()
+    for number, pattern in ORDINALS.items():
+        if re.fullmatch(pattern, word):
+            return number
+    return None
+
+
+def detect_media(text: str) -> Intent | None:
+    if VOLUME_RE.search(text):
+        number = PERCENT_RE.search(text)
+        amount = int(number.group(1)) if number and int(number.group(1)) <= 100 else None
+        if UP_RE.search(text):
+            return Intent("media", command="volume_up", amount=amount or 10)
+        if DOWN_RE.search(text):
+            return Intent("media", command="volume_down", amount=amount or 10)
+        if SOUND_MUTE_RE.search(text):
+            return Intent("media", command="mute")
+        if amount is not None:
+            return Intent("media", command="set_volume", amount=amount)
+    if PAUSE_RE.search(text):
+        return Intent("media", command="play_pause")
+    if NEXT_RE.search(text):
+        return Intent("media", command="next")
+    if PREV_RE.search(text):
+        return Intent("media", command="previous")
+    return None
+
+
+def detect_intent(text: str, *, has_pending: bool = False, has_results: bool = False) -> Intent:
+    """`has_pending`: an approval card is waiting. `has_results`: a YouTube list was shown."""
+    if has_pending:
+        if YES_RE.search(text):
+            return Intent("confirm")
+        if NO_RE.search(text):
+            return Intent("deny")
+
+    if has_results and (m := PLAY_RESULT_RE.search(text)) and (n := _ordinal(m)):
+        return Intent("play_result", number=n)
+
+    if media := detect_media(text):
+        return media
+
     if YOUTUBE_RE.search(text):
-        return Intent("youtube")
+        query = fallback_youtube_query(text)
+        if PLAY_VERB_RE.search(text) and not YT_SEARCH_VERB_RE.search(text) and query:
+            return Intent("youtube_play", query=query)
+        return Intent("youtube_search", query=query)
+
+    if PLAY_VERB_RE.search(text) and MEDIA_THING_RE.search(text):
+        query = fallback_youtube_query(text)
+        if query:
+            return Intent("youtube_play", query=query)
 
     if OPEN_VERB_RE.search(text) and (site := _find_site(text)):
         return Intent("open_website", site_name=site[0], site_url=site[1])
@@ -92,8 +207,8 @@ def detect_intent(text: str) -> Intent:
 
 _YT_NOISE = re.compile(
     r"\b(?:youtube|you tube|yt|on|pe|par|per|play|chalao|chala do|chalado|lagao|laga do|"
-    r"search|dhundo|dhoondo|find|open|kholo|khol|karo|kar do|please|plz|mujhe|video|videos|"
-    r"song|gana|gaana)\b",
+    r"search|dhundo|dhoondo|dhoondho|dhundho|find|open|kholo|khol|karo|kar do|kr do|please|plz|mujhe|"
+    r"video|videos|song|gana|gaana|sunao|suna do|bajao|baja do|dikhao|list|ka|ki|ke|koi|ek|kuch)\b",
     re.IGNORECASE,
 )
 

@@ -17,7 +17,7 @@ function greeting(date = new Date()): string {
 const SUGGESTIONS = [
   "Aaj kya karna hai?",
   "Kal 10 baje research paper karna hai",
-  "YouTube pe lo-fi study music chalao",
+  "YouTube pe Atif Aslam ke songs search karo",
 ];
 
 function AiBanner({ status }: { status: AiStatus | null }) {
@@ -46,21 +46,56 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [chat.messages.length, lastMessage?.content]);
 
-  // Speak the reply when it finishes, if the user spoke (or always speaks replies).
-  useEffect(() => {
-    const finished = wasStreamingRef.current && !chat.streaming;
-    wasStreamingRef.current = chat.streaming;
-    if (!finished || !lastMessage || lastMessage.role !== "assistant") return;
-    if ((voiceTurnRef.current || voice.settings.speakReplies) && lastMessage.status === "complete") {
-      voice.speak(lastMessage.content);
-    }
-    voiceTurnRef.current = false;
-  }, [chat.streaming, lastMessage, voice]);
-
-  const send = (text: string, viaVoice: boolean) => {
+  const sendNow = (text: string, viaVoice: boolean) => {
     voiceTurnRef.current = viaVoice;
     void chat.send(text);
   };
+  const send = sendNow;
+
+  // Hands-free: everything the user says arrives here (queued while a reply is running).
+  const streamingRef = useRef(chat.streaming);
+  streamingRef.current = chat.streaming;
+  const sendRef = useRef(sendNow);
+  sendRef.current = sendNow;
+  const voiceQueue = useRef<string[]>([]);
+  const { setUtteranceHandler } = voice;
+  useEffect(() => {
+    setUtteranceHandler((text) => {
+      if (window.location.hash && window.location.hash !== "#/chat") window.location.hash = "#/chat";
+      if (streamingRef.current) voiceQueue.current.push(text);
+      else sendRef.current(text, true);
+    });
+    return () => setUtteranceHandler(null);
+  }, [setUtteranceHandler]);
+
+  // When a reply finishes: speak it (voice turn or "always speak"), then send any queued speech.
+  useEffect(() => {
+    const finished = wasStreamingRef.current && !chat.streaming;
+    wasStreamingRef.current = chat.streaming;
+    if (!finished) return;
+    const viaVoice = voiceTurnRef.current;
+    voiceTurnRef.current = false;
+
+    if (lastMessage?.role === "assistant" && lastMessage.status === "complete") {
+      const action = lastMessage.action;
+      const shouldSpeak = viaVoice || voice.settings.speakReplies;
+      if (action?.kind === "youtube_play" && action.status === "done") {
+        // A song is starting: only "AURA, …" counts from now on, so lyrics aren't commands.
+        if (voice.mode !== "off") voice.setMusicMode(true);
+      } else if (action?.kind === "media" && action.status === "done") {
+        // The effect speaks for itself; talking over the music would be annoying.
+      } else if (shouldSpeak) {
+        const text =
+          action?.kind === "youtube_results" && action.status === "done"
+            ? "Ye rahi list. Kaunsa chalaun? Number boliye, jaise teesra wala."
+            : lastMessage.content;
+        void voice.speak(text);
+      }
+    }
+
+    const next = voiceQueue.current.shift();
+    if (next) sendRef.current(next, true);
+  }, [chat.streaming, lastMessage, voice]);
 
   const activeTitle = chat.conversations.find((c) => c.id === chat.activeId)?.title;
 
@@ -99,7 +134,7 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
             <h2>{greeting()}</h2>
             <p>
               I'm AURA. Tell me your tasks and I'll remember them and remind you on time.
-              {voice.canListen && " Tap 🎤 to talk."}
+              {voice.canListen && voice.mode === "off" && " Tap 🎤 once and just talk — I'll keep listening."}
             </p>
             <div className="suggestions">
               {SUGGESTIONS.map((suggestion) => (
@@ -121,7 +156,9 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
               key={message.id}
               message={message}
               onActionChange={chat.updateAction}
-              onActionResult={(text) => voice.settings.speakReplies && voice.speak(text)}
+              onActionResult={(text) => {
+                if (voice.settings.speakReplies || voice.mode !== "off") void voice.speak(text);
+              }}
             />
           ))
         )}

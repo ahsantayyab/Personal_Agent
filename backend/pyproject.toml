@@ -18,6 +18,8 @@ dependencies = [
     "httpx2>=2.18",
     # Windows has no system timezone database; zoneinfo needs this package.
     "tzdata>=2024.1",
+    # YouTube search results (no API key). Update with `python -m pip install -U yt-dlp` if search breaks.
+    "yt-dlp>=2026.12.6",
 ]
 
 [project.optional-dependencies]

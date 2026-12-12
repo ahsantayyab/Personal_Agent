@@ -110,6 +110,15 @@ In development, Vite (port 5173) proxies `/api` to FastAPI (port 8000), so the b
 
 **24/7:** `scripts/run-forever.ps1` restarts the server with back-off; `install-autostart.ps1` registers it as a per-user logon Scheduled Task.
 
+## Hands-free voice and the cloud brain
+
+- **Brain:** `app/ai/cloud.py` talks to any OpenAI-compatible API (default Groq). `FallbackProvider` tries it first and switches to Ollama if it fails before replying. Without `AURA_CLOUD_API_KEY`, only Ollama is used.
+- **Understanding:** `app/assistant/understand.py` asks the cloud model to classify a message into a fixed set of intents (JSON). `intent_from_json` validates every field (range checks, http(s) only, "confirm" only when a card is waiting). Short unambiguous commands (volume, "haan", "teesra wala") go through the rules first for speed. If the cloud is unavailable, the rules decide.
+- **Direct vs approval:** executors marked `auto` (YouTube list, play a video, media keys) run immediately through `action_service.run_now` and are still recorded in `pending_actions`. Everything else waits for approval.
+- **Media keys:** `app/modules/desktop/media.py` sends the Windows volume / play-pause / next keys (`keybd_event`), which control whatever is playing, including YouTube in the browser.
+- **YouTube:** `app/modules/desktop/youtube.py` uses yt-dlp's search (no API key, nothing downloaded). The last list is read back from the `youtube_results` action, so "teesra wala" works across restarts.
+- **Voice (frontend):** `hooks/voice.tsx` runs continuous Web Speech recognition that restarts itself, pauses while speaking, and handles mute/unmute and the wake word locally (`lib/voiceCommands.ts`). The desktop window is Edge in app mode (`scripts/open-aura.ps1`) with its own profile, so the mic permission and autoplay apply to AURA only.
+
 ## Upcoming architecture (summary)
 
 - **The LLM proposes, code validates, the user confirms:** the model returns structured JSON proposals, which are validated with Pydantic and carried out by services.

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/core/config.py -> parents[3] is the project root.
@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
 
     # --- AI provider ---
-    ai_provider: Literal["ollama"] = "ollama"
+    # auto = cloud model when AURA_CLOUD_API_KEY is set (falls back to Ollama), else Ollama only.
+    ai_provider: Literal["auto", "ollama", "cloud"] = "auto"
     ai_model: str = "qwen3:1.7b"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ai_context_tokens: int = Field(default=4096, ge=512, le=131072)
@@ -47,6 +48,12 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = Field(default=180, gt=0)
     # How many previous messages are sent to the model as context.
     ai_history_messages: int = Field(default=12, ge=0, le=100)
+
+    # --- Cloud model (OpenAI-compatible API; default Groq) ---
+    cloud_api_key: SecretStr | None = None
+    cloud_base_url: str = "https://api.groq.com/openai/v1"
+    cloud_model: str = "openai/gpt-oss-120b"
+    cloud_timeout_seconds: float = Field(default=60, gt=0)
 
     # --- Security ---
     # Host names the API answers to (blocks DNS-rebinding attacks from websites).

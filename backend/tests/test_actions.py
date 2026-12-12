@@ -98,17 +98,16 @@ def test_title_falls_back_when_model_is_down(client: TestClient, fake_provider: 
     assert action["payload"]["title"] == "Call Ali"
 
 
-def test_youtube_opens_only_after_approval(client: TestClient, fake_provider: FakeProvider, browser) -> None:
-    fake_provider.json_reply = {"query": "lofi study music"}
+def test_youtube_play_runs_directly(client: TestClient, browser, youtube) -> None:
+    """User decision: playing music is harmless, so it runs without an approval card."""
     message = say(client, "youtube pe lofi study music chalao")
     action = message["action"]
 
-    assert action["kind"] == "youtube_search"
-    assert browser.opened == []
-
-    approved = client.post(f"/api/actions/{action['id']}/approve", json={}).json()
-    assert approved["status"] == "done" and approved["verified"] is True
-    assert browser.opened == ["https://www.youtube.com/results?search_query=lofi+study+music"]
+    assert action["kind"] == "youtube_play"
+    assert action["status"] == "done" and action["verified"] is True
+    assert youtube.queries == [("lofi study music", 1)]
+    assert browser.opened == ["https://www.youtube.com/watch?v=video000001"]
+    assert "Song number 1" in message["content"]
 
 
 def test_open_website(client: TestClient, browser) -> None:

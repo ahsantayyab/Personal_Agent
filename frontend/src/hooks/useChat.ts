@@ -135,7 +135,12 @@ export function useChat() {
               ),
             onDone: (saved) =>
               setMessages((list) =>
-                list.map((m) => (m.id === replyTemp.id ? (saved ?? { ...m, pending: false }) : m)),
+                list.map((m) => {
+                  if (m.id === replyTemp.id) return saved ?? { ...m, pending: false };
+                  // "haan kar do" by voice finished an earlier card: update that card too.
+                  if (saved?.action && m.action?.id === saved.action.id) return { ...m, action: saved.action };
+                  return m;
+                }),
               ),
             onError: (message, saved) =>
               setMessages((list) =>

@@ -1,7 +1,8 @@
 """Chat API. Replies stream as Server-Sent Events (SSE).
 
-Messages that ask AURA to *do* something (add a task, open YouTube, ...) get a single
-reply with an approval card attached (`message.action`) instead of an LLM stream.
+Messages that ask AURA to *do* something get a single reply instead of an LLM stream:
+harmless things (volume, YouTube list, playing a picked video) are done directly; anything
+important gets an approval card (`message.action`) that waits for "haan" or the button.
 
 Event sequence for POST /api/chat/conversations/{id}/messages:
     user_message  {"message": MessageOut, "conversation_title": str}
@@ -21,11 +22,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.prompts import build_system_prompt
 from app.assistant import service as assistant
-from app.assistant.intents import detect_intent
+from app.assistant.intents import Intent, detect_intent
+from app.assistant.understand import understand
 from app.ai.provider import AIProvider, AIProviderError, ChatMessage
 from app.ai.registry import get_ai_provider
-from app.core.time import local_now
+from app.core.time import local_now, utcnow
 from app.db.session import get_db
+from app.modules.actions.executors import context_from_app
 from app.modules.chat import service
 from app.modules.chat.models import Conversation
 from app.modules.chat.schemas import (
@@ -71,6 +74,14 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)) -> 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+FAST_KINDS = {"confirm", "deny", "media", "play_result"}
+
+
+def _model_name(provider: AIProvider) -> str:
+    """The model that actually answered (cloud, or the local fallback)."""
+    return getattr(provider, "last_used", provider).model
+
+
 def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -114,7 +125,7 @@ def send_message(
     db.commit()
 
     now_local = local_now(settings.timezone)
-    intent = detect_intent(body.content)
+    state = assistant.conversation_state(db, conversation_id, utcnow())
     upcoming = assistant.upcoming_for_prompt(db, now_local, settings.timezone)
     prompt = [
         ChatMessage("system", build_system_prompt(now_local, settings.timezone, upcoming)),
@@ -125,25 +136,38 @@ def send_message(
         "message": MessageOut.model_validate(user_message).model_dump(mode="json"),
         "conversation_title": conversation.title,
     }
+    app = request.app
 
-    async def action_stream() -> AsyncIterator[str]:
-        """Requests to *do* something: answer with an approval card (or data from the DB)."""
-        yield _sse("user_message", first_event)
+    async def decide() -> Intent:
+        rules = detect_intent(
+            body.content, has_pending=state.pending is not None, has_results=bool(state.results)
+        )
+        # Short, unambiguous commands are answered by the rules instantly.
+        if rules.kind in FAST_KINDS:
+            return rules
+        understood = await understand(
+            provider, body.content, now_local=now_local, timezone=settings.timezone,
+            has_pending=state.pending is not None, results=state.results, history=history,
+        )
+        return understood or rules
+
+    async def action_reply(intent: Intent) -> AsyncIterator[str]:
+        """Requests to *do* something: act directly (harmless) or show an approval card."""
         reply = await assistant.handle_intent(
             intent, body.content,
             provider=provider, session_factory=session_factory,
+            make_context=lambda session: context_from_app(app, session),
             timezone=settings.timezone, now_local=now_local, conversation_id=conversation_id,
+            state=state,
         )
         yield _sse("token", {"text": reply.text})
         saved = _save_assistant_reply(
             session_factory, conversation_id, content=reply.text, reply_status="complete",
-            model=provider.model if reply.used_model else None, action_id=reply.action_id,
+            model=_model_name(provider) if reply.used_model else None, action_id=reply.action_id,
         )
         yield _sse("done", {"message": saved})
 
-    async def event_stream() -> AsyncIterator[str]:
-        yield _sse("user_message", first_event)
-
+    async def chat_reply() -> AsyncIterator[str]:
         parts: list[str] = []
         error: str | None = None
         try:
@@ -159,7 +183,7 @@ def send_message(
             if parts:
                 _save_assistant_reply(
                     session_factory, conversation_id,
-                    content="".join(parts), reply_status="interrupted", model=provider.model,
+                    content="".join(parts), reply_status="interrupted", model=_model_name(provider),
                 )
             raise
 
@@ -167,15 +191,22 @@ def send_message(
             session_factory, conversation_id,
             content="".join(parts),
             reply_status="error" if error else "complete",
-            model=provider.model,
+            model=_model_name(provider),
         )
         if error:
             yield _sse("error", {"error": error, "message": saved})
         else:
             yield _sse("done", {"message": saved})
 
+    async def event_stream() -> AsyncIterator[str]:
+        yield _sse("user_message", first_event)
+        intent = await decide()
+        body_stream = chat_reply() if intent.kind == "chat" else action_reply(intent)
+        async for event in body_stream:
+            yield event
+
     return StreamingResponse(
-        event_stream() if intent.kind == "chat" else action_stream(),
+        event_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

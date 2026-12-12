@@ -1,16 +1,20 @@
 """Turns an action intent into an approval card (or a direct answer from the database).
 
 Roles:
-- intents.py decides WHAT the user wants (deterministic).
-- timeparse.py decides WHEN (deterministic).
-- The LLM only tidies wording (task title, search query); if it fails, rule-based fallbacks are used.
-- The user approves before anything happens.
+- understand.py (cloud model) or intents.py (rules) decides WHAT the user wants.
+- timeparse.py decides WHEN; a cloud-model time is used only if the rules found none.
+- Harmless actions (volume, YouTube list, play a picked video) run directly.
+- Everything else waits for the user's approval ("haan" or the card's button).
 """
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
+
+from pydantic import BaseModel
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -22,10 +26,14 @@ from app.assistant.timeparse import fallback_title, parse_when
 from app.modules.actions import service as action_service
 from app.modules.actions.executors import (
     CreateTaskPayload,
+    ExecutionContext,
+    MediaPayload,
     OpenUrlPayload,
-    YoutubeSearchPayload,
+    YoutubePlayPayload,
+    YoutubeResultsPayload,
     format_local,
 )
+from app.modules.actions.models import PendingAction
 from app.modules.tasks.models import Task
 
 logger = logging.getLogger("aura.assistant")
@@ -139,36 +147,195 @@ def upcoming_for_prompt(db: Session, now_local: datetime, timezone: str, limit: 
     return [f"{format_local(t.scheduled_at, timezone)}: {t.title}" for t in tasks]
 
 
+@dataclass
+class ConversationState:
+    """What is on the user's screen right now (for "haan" and "teesra wala")."""
+
+    pending: PendingAction | None = None
+    results: list[dict[str, Any]] | None = None
+
+
+def conversation_state(db: Session, conversation_id: int, now_utc: datetime) -> ConversationState:
+    pending = db.scalars(
+        select(PendingAction)
+        .where(
+            PendingAction.conversation_id == conversation_id,
+            PendingAction.status == "awaiting",
+            PendingAction.created_at >= now_utc - timedelta(minutes=30),
+        )
+        .order_by(PendingAction.id.desc())
+        .limit(1)
+    ).first()
+    listing = db.scalars(
+        select(PendingAction)
+        .where(
+            PendingAction.kind == "youtube_results",
+            PendingAction.status == "done",
+            PendingAction.created_at >= now_utc - timedelta(hours=6),
+        )
+        .order_by((PendingAction.conversation_id == conversation_id).desc(), PendingAction.id.desc())
+        .limit(1)
+    ).first()
+    results = (listing.result or {}).get("results") if listing else None
+    return ConversationState(pending=pending, results=results or None)
+
+
+def _duration(seconds: Any) -> str:
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        return "live"
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _results_text(query: str, results: list[dict[str, Any]]) -> str:
+    lines = [f"“{query}” ke liye ye mila:"]
+    for number, video in enumerate(results, 1):
+        channel = f" — {video['channel']}" if video.get("channel") else ""
+        lines.append(f"{number}. **{video['title']}**{channel} ({_duration(video.get('duration'))})")
+    lines.append("\nKaunsa chalaun? Bas boliye, jaise “teesra wala chala do”.")
+    return "\n".join(lines)
+
+
+MEDIA_REPLY = {
+    "volume_up": "Awaz barha di 🔊",
+    "volume_down": "Awaz kam kar di 🔉",
+    "set_volume": "Volume {amount}% kar diya 🔊",
+    "mute": "Sound mute/unmute kar diya 🔇",
+    "play_pause": "Ho gaya ⏯️",
+    "next": "Agla chala diya ⏭️",
+    "previous": "Pichla chala diya ⏮️",
+}
+
+
+def _local_iso(value: str | None, now_local: datetime) -> datetime | None:
+    """A model-given local time, accepted only if it is sane (not past, within 2 years)."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace(" ", "T"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=now_local.tzinfo)
+    if parsed < now_local - timedelta(minutes=5) or parsed > now_local + timedelta(days=730):
+        return None
+    return parsed
+
+
 async def handle_intent(
     intent: Intent,
     text: str,
     *,
     provider: AIProvider,
     session_factory: sessionmaker[Session],
+    make_context: Callable[[Session], ExecutionContext],
     timezone: str,
     now_local: datetime,
     conversation_id: int,
+    state: ConversationState | None = None,
 ) -> AssistantReply:
+    state = state or ConversationState()
+
     if intent.kind == "list_tasks":
         with session_factory() as db:
             return AssistantReply(tasks_summary(db, intent.scope or "upcoming", now_local, timezone))
 
+    if intent.kind in ("confirm", "deny"):
+        if state.pending is None:
+            return AssistantReply("Abhi koi kaam approval ke liye nahi ruka hua.")
+        with session_factory() as db:
+            action = db.get(PendingAction, state.pending.id)
+            if action is None or action.status != "awaiting":
+                return AssistantReply("Ye kaam pehle hi ho chuka ya cancel ho chuka hai.")
+            if intent.kind == "deny":
+                action_service.reject(db, action)
+                db.commit()
+                return AssistantReply("Theek hai, cancel kar diya. Kuch nahi kiya. 👍", action_id=action.id)
+            action_service.approve(db, action, make_context(db))
+            db.commit()
+            if action.status == "done":
+                note = action.verification_note or ""
+                return AssistantReply(f"Ho gaya ✅ {note}".strip(), action_id=action.id)
+            return AssistantReply(f"Maaf kijiye, ye nahi ho saka: {action.error}", action_id=action.id)
+
+    # ----- harmless actions: run right away -----
+    direct: tuple[str, BaseModel] | None = None
+    if intent.kind == "media":
+        direct = ("media", MediaPayload(command=intent.command, amount=intent.amount))
+    elif intent.kind == "youtube_search":
+        query = intent.query or fallback_youtube_query(text)
+        if query:
+            direct = ("youtube_results", YoutubeResultsPayload(query=query))
+    elif intent.kind == "youtube_play":
+        query = intent.query or fallback_youtube_query(text)
+        if query:
+            direct = ("youtube_play", YoutubePlayPayload(query=query))
+    elif intent.kind == "play_result":
+        results = state.results or []
+        if not intent.number or not 1 <= intent.number <= len(results):
+            return AssistantReply(
+                f"List mein {len(results)} videos hain. Number dobara batayein?"
+                if results else "Pehle YouTube par kuch search karwayein, phir number batayein."
+            )
+        video = results[intent.number - 1]
+        direct = ("youtube_play", YoutubePlayPayload(video_id=video["id"], title=video["title"]))
+
+    if direct is not None:
+        kind, payload = direct
+        with session_factory() as db:
+            action = action_service.run_now(
+                db, kind, payload, make_context(db), conversation_id=conversation_id
+            )
+            db.commit()
+            if action.status != "done":
+                return AssistantReply(f"Maaf kijiye, ye nahi ho saka. {action.error or ''}".strip(), action_id=action.id)
+            result = action.result or {}
+            if kind == "youtube_results":
+                if not result.get("results"):
+                    return AssistantReply(f"“{payload.query}” ke liye YouTube par kuch nahi mila.", action_id=action.id)
+                return AssistantReply(_results_text(payload.query, result["results"]), action_id=action.id)
+            if kind == "youtube_play":
+                return AssistantReply(f"Chala diya ▶️ **{result.get('title', '')}**", action_id=action.id)
+            return AssistantReply(
+                MEDIA_REPLY[payload.command].format(amount=payload.amount), action_id=action.id
+            )
+
+    if intent.kind in ("youtube_search", "youtube_play"):
+        # No query at all: offer to open YouTube itself.
+        intent = Intent("open_website", site_name="YouTube", site_url="https://www.youtube.com")
+
+    # ----- important actions: approval card -----
     used_model = False
     if intent.kind == "create_task":
         when = parse_when(text, now_local)
-        title = clean_task_title(await extract_task_title(provider, text), text, when.spans)
-        used_model = True
+        at = when.at
+        guessed = when.at is not None and not when.has_time
+        model_time = _local_iso(intent.when_iso, now_local)
+        if model_time and (
+            at is None or not when.has_date
+            or as_utc(at).astimezone(model_time.tzinfo).date() == model_time.date()
+        ):
+            # The cloud model reads phrases like "saarhe aath" better; the rules act as a date check.
+            at, guessed = model_time, False
+        title = clean_task_title(intent.title or "", text, when.spans)
+        if not title:
+            title = clean_task_title(await extract_task_title(provider, text), text, when.spans)
+            used_model = True
         payload = CreateTaskPayload(
             title=title or fallback_title(text, when.spans),
-            scheduled_at=when.at,
-            time_guessed=when.at is not None and not when.has_time,
+            scheduled_at=at,
+            recurrence=intent.recurrence if intent.recurrence in ("daily", "weekly") else "none",
+            time_guessed=guessed,
         )
         if payload.scheduled_at:
             when_text = format_local(payload.scheduled_at, timezone)
             note = " (time maine 9 AM rakha hai, aap card mein badal sakte hain)" if payload.time_guessed else ""
+            repeat = {"daily": ", roz", "weekly": ", har hafte"}.get(payload.recurrence, "")
             reply = (
-                f"Kya mein ye task add kar doon?\n\n**{payload.title}** — {when_text}{note}\n\n"
-                "Us waqt main aapko yaad dila dunga."
+                f"Kya mein ye task add kar doon?\n\n**{payload.title}** — {when_text}{repeat}{note}\n\n"
+                "Us waqt main aapko yaad dila doongi. “Haan” bolein ya card par button dabayein."
             )
         else:
             reply = (
@@ -176,15 +343,6 @@ async def handle_intent(
                 "Koi time nahi mila. Card mein time set kar dein taake main yaad dila sakoon."
             )
         kind = "create_task"
-    elif intent.kind == "youtube":
-        # Run the model's answer through the same filter: it sometimes keeps "chalao", "play", ...
-        query = fallback_youtube_query(await extract_youtube_query(provider, text)) or fallback_youtube_query(text)
-        used_model = True
-        payload = YoutubeSearchPayload(query=query)
-        reply = (
-            f"Kya mein YouTube par **“{query}”** search kar doon?" if query else "Kya mein YouTube khol doon?"
-        )
-        kind = "youtube_search"
     elif intent.kind == "open_website":
         payload = OpenUrlPayload(url=intent.site_url or "", label=intent.site_name or "")
         reply = f"Kya mein **{intent.site_name}** aapke browser mein khol doon?"

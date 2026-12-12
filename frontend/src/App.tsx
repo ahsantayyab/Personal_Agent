@@ -1,6 +1,7 @@
 import { NavBar } from "./components/NavBar";
 import { NotificationToasts } from "./components/NotificationToasts";
 import { StatusBadge } from "./components/StatusBadge";
+import { VoiceBar } from "./components/VoiceBar";
 import { useAiStatus } from "./hooks/useAiStatus";
 import { useHashRoute } from "./hooks/useHashRoute";
 import { useHealth } from "./hooks/useHealth";
@@ -12,6 +13,10 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { ROUTE_IDS, ROUTES } from "./routes";
 
+const openChat = () => {
+  if (window.location.hash !== "#/chat") window.location.hash = "#/chat";
+};
+
 export default function App() {
   const routeId = useHashRoute(ROUTE_IDS, "chat");
   const healthInfo = useHealth();
@@ -19,7 +24,8 @@ export default function App() {
   const route = ROUTES.find((r) => r.id === routeId)!;
 
   return (
-    <VoiceProvider>
+    // Speaking while on another page opens the chat, where the request is handled.
+    <VoiceProvider onUnhandledUtterance={openChat}>
       <div className="app">
         <NavBar routes={ROUTES} active={routeId} />
 
@@ -28,6 +34,7 @@ export default function App() {
             <h1>{route.label}</h1>
             <StatusBadge state={healthInfo.state} />
           </header>
+          <VoiceBar />
 
           <div className={routeId === "chat" ? "content content-chat" : "content"}>
             {/* ChatPage stays mounted so a streaming reply survives switching tabs. */}

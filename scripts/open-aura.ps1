@@ -1,0 +1,39 @@
+<#
+.SYNOPSIS
+    Open AURA as a desktop app: its own Microsoft Edge window (no tabs, no address bar).
+
+    Uses a separate Edge profile in data\edge-profile so that:
+      - the microphone permission is remembered for AURA only,
+      - AURA can speak without a click first (autoplay allowed for this window only),
+      - listening keeps running when the window is in the background.
+#>
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$EdgeProfile = Join-Path $Root "data\edge-profile"
+$Url = "http://127.0.0.1:8000/#/chat"
+
+$edge = @(
+    (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe" -ErrorAction SilentlyContinue).'(default)',
+    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $edge) { throw "Microsoft Edge was not found." }
+
+# Wait (up to 60 s) for the AURA server, e.g. right after login.
+for ($i = 0; $i -lt 30; $i++) {
+    try { Invoke-WebRequest "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2 | Out-Null; break }
+    catch { Start-Sleep -Seconds 2 }
+}
+
+New-Item -ItemType Directory -Force $EdgeProfile | Out-Null
+Start-Process $edge -ArgumentList @(
+    "--app=$Url",
+    "--user-data-dir=`"$EdgeProfile`"",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--autoplay-policy=no-user-gesture-required",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    "--window-size=460,820"
+)

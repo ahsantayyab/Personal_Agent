@@ -26,11 +26,27 @@ class ExecutionContext:
     db: Session
     timezone: str
     open_url: Callable[[str], bool]
+    youtube_search: Callable[[str, int], list[dict[str, Any]]] | None = None
+    media_key: Callable[[str, int], None] | None = None
+
+
+def context_from_app(app: Any, db: Session) -> ExecutionContext:
+    """Build the context from the services registered on the FastAPI app (fakes in tests)."""
+    state = app.state
+    return ExecutionContext(
+        db=db,
+        timezone=state.settings.timezone,
+        open_url=state.open_url,
+        youtube_search=getattr(state, "youtube_search", None),
+        media_key=getattr(state, "media_key", None),
+    )
 
 
 class ActionExecutor(ABC):
     kind: ClassVar[str]
     risk: ClassVar[Literal["low", "high"]] = "low"
+    # True = harmless and reversible (volume, play a video the user picked): runs without a card.
+    auto: ClassVar[bool] = False
     payload_model: ClassVar[type[BaseModel]]
 
     @abstractmethod
@@ -157,7 +173,138 @@ class YoutubeSearchExecutor(ActionExecutor):
         return False, "Windows could not open the browser."
 
 
+# ---------- YouTube results / play (run directly) ----------
+
+VIDEO_ID_RE = r"^[A-Za-z0-9_-]{11}$"
+
+
+def youtube_watch_url(video_id: str) -> str:
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+class YoutubeResultsPayload(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class YoutubeResultsExecutor(ActionExecutor):
+    """Fetch the list of search results (nothing is opened)."""
+
+    kind = "youtube_results"
+    payload_model = YoutubeResultsPayload
+    auto = True
+
+    def summarize(self, payload: YoutubeResultsPayload, timezone: str) -> str:
+        return f"YouTube results for “{payload.query}”"
+
+    def execute(self, ctx: ExecutionContext, payload: YoutubeResultsPayload) -> dict[str, Any]:
+        if ctx.youtube_search is None:
+            raise RuntimeError("YouTube search is not available")
+        return {"query": payload.query, "results": ctx.youtube_search(payload.query, payload.limit)}
+
+    def verify(self, ctx: ExecutionContext, payload: YoutubeResultsPayload, result: dict[str, Any]):
+        count = len(result.get("results") or [])
+        return (count > 0, f"{count} videos found." if count else "YouTube returned no videos.")
+
+
+class YoutubePlayPayload(BaseModel):
+    video_id: Annotated[str, StringConstraints(pattern=VIDEO_ID_RE)] | None = None
+    title: Annotated[str, StringConstraints(max_length=200)] = ""
+    # Without a video_id: play the top result for this query.
+    query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+class YoutubePlayExecutor(ActionExecutor):
+    kind = "youtube_play"
+    payload_model = YoutubePlayPayload
+    auto = True
+
+    def summarize(self, payload: YoutubePlayPayload, timezone: str) -> str:
+        return f"Play “{payload.title or payload.query}” on YouTube"
+
+    def execute(self, ctx: ExecutionContext, payload: YoutubePlayPayload) -> dict[str, Any]:
+        video_id, title = payload.video_id, payload.title
+        if not video_id:
+            if not payload.query or ctx.youtube_search is None:
+                raise RuntimeError("Nothing to play")
+            found = ctx.youtube_search(payload.query, 1)
+            if not found:
+                raise RuntimeError(f"No YouTube video found for “{payload.query}”")
+            video_id, title = found[0]["id"], found[0]["title"]
+        url = youtube_watch_url(video_id)
+        return {"opened": bool(ctx.open_url(url)), "url": url, "video_id": video_id, "title": title}
+
+    def verify(self, ctx: ExecutionContext, payload: YoutubePlayPayload, result: dict[str, Any]):
+        if result.get("opened"):
+            return True, f"Playing: {result.get('title') or result['url']}"
+        return False, "Windows could not open the browser."
+
+
+# ---------- media keys (run directly) ----------
+
+MediaCommand = Literal[
+    "volume_up", "volume_down", "set_volume", "mute", "play_pause", "next", "previous"
+]
+
+
+class MediaPayload(BaseModel):
+    command: MediaCommand
+    # volume_up/down: percent to change (default 10); set_volume: target percent.
+    amount: int | None = Field(default=None, ge=0, le=100)
+
+
+class MediaExecutor(ActionExecutor):
+    kind = "media"
+    payload_model = MediaPayload
+    auto = True
+
+    LABELS: ClassVar[dict[str, str]] = {
+        "volume_up": "Volume up",
+        "volume_down": "Volume down",
+        "set_volume": "Set volume",
+        "mute": "Mute / unmute sound",
+        "play_pause": "Pause / play",
+        "next": "Next track",
+        "previous": "Previous track",
+    }
+
+    def summarize(self, payload: MediaPayload, timezone: str) -> str:
+        label = self.LABELS[payload.command]
+        if payload.command in ("volume_up", "volume_down"):
+            return f"{label} by {payload.amount or 10}%"
+        if payload.command == "set_volume":
+            return f"{label} to {payload.amount if payload.amount is not None else 50}%"
+        return label
+
+    def execute(self, ctx: ExecutionContext, payload: MediaPayload) -> dict[str, Any]:
+        if ctx.media_key is None:
+            raise RuntimeError("Media control is not available")
+        step = 2  # Windows changes the volume 2% per key press
+        if payload.command in ("volume_up", "volume_down"):
+            presses = max(1, round((payload.amount or 10) / step))
+            ctx.media_key(payload.command, presses)
+        elif payload.command == "set_volume":
+            target = payload.amount if payload.amount is not None else 50
+            ctx.media_key("volume_down", 50)  # to 0%, then up to the target
+            if target:
+                ctx.media_key("volume_up", round(target / step))
+        else:
+            ctx.media_key(payload.command, 1)
+        return {"sent": True}
+
+    def verify(self, ctx: ExecutionContext, payload: MediaPayload, result: dict[str, Any]):
+        # Windows does not report back what a media key did; we can only confirm it was sent.
+        return bool(result.get("sent")), "Sent to Windows."
+
+
 EXECUTORS: dict[str, ActionExecutor] = {
     executor.kind: executor
-    for executor in (CreateTaskExecutor(), OpenUrlExecutor(), YoutubeSearchExecutor())
+    for executor in (
+        CreateTaskExecutor(),
+        OpenUrlExecutor(),
+        YoutubeSearchExecutor(),
+        YoutubeResultsExecutor(),
+        YoutubePlayExecutor(),
+        MediaExecutor(),
+    )
 }

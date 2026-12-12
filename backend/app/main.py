@@ -27,6 +27,8 @@ from app.modules.actions.router import router as actions_router
 from app.modules.ai_status.router import router as ai_status_router
 from app.modules.chat.router import router as chat_router
 from app.modules.health.router import router as health_router
+from app.modules.desktop.media import press_media_key
+from app.modules.desktop.youtube import search_youtube
 from app.modules.notifications.desktop import DesktopNotifier, Notifier
 from app.modules.notifications.router import router as notifications_router
 from app.modules.tasks.router import router as tasks_router
@@ -40,6 +42,8 @@ def create_app(
     ai_provider: AIProvider | None = None,
     open_url: Callable[[str], bool] | None = None,
     notifier: Notifier | None = None,
+    youtube_search: Callable[[str, int], list[dict]] | None = None,
+    media_key: Callable[[str, int], None] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -80,6 +84,8 @@ def create_app(
     app.state.session_factory = create_session_factory(app.state.engine)
     app.state.ai_provider = ai_provider or create_provider(settings)
     app.state.open_url = open_url or webbrowser.open
+    app.state.youtube_search = youtube_search or search_youtube
+    app.state.media_key = media_key or press_media_key
     app.state.notifier = notifier or DesktopNotifier(enabled=settings.desktop_notifications)
     app.state.scheduler = SchedulerWorker(app.state.session_factory, settings, app.state.notifier)
 

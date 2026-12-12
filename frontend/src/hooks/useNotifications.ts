@@ -22,7 +22,8 @@ export function useNotifications() {
   const speakRef = useRef(voice.speak);
   const speakEnabled = useRef(voice.settings.speakReplies);
   speakRef.current = voice.speak;
-  speakEnabled.current = voice.settings.speakReplies;
+  // Reminders are spoken when replies are spoken or hands-free voice is on.
+  speakEnabled.current = voice.settings.speakReplies || voice.mode !== "off";
 
   const refresh = useCallback(async () => {
     let unread: AuraNotification[];
@@ -40,7 +41,7 @@ export function useNotifications() {
     if (firstLoad || fresh.length === 0) return;
     announceTasksChanged();
     const newest = fresh[0];
-    if (speakEnabled.current) speakRef.current(`${newest.title}. ${newest.body}`);
+    if (speakEnabled.current) void speakRef.current(`Reminder! ${newest.title}. ${newest.body}`);
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
       new Notification(`AURA: ${newest.title}`, { body: newest.body, tag: `aura-${newest.id}` });
     }

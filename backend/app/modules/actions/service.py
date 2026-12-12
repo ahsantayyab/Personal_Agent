@@ -88,3 +88,19 @@ def approve(
     action.completed_at = utcnow()
     db.flush()
     return action
+
+
+def run_now(
+    db: Session,
+    kind: str,
+    payload: BaseModel,
+    ctx: ExecutionContext,
+    *,
+    conversation_id: int | None = None,
+) -> PendingAction:
+    """For harmless actions (`executor.auto`): record, run and verify in one step.
+    They still go through the same table, so there is a full history."""
+    if not EXECUTORS[kind].auto:
+        raise ValueError(f"{kind} needs the user's approval")
+    action = propose(db, kind, payload, timezone=ctx.timezone, conversation_id=conversation_id)
+    return approve(db, action, ctx)

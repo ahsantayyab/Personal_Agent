@@ -66,11 +66,25 @@ Last updated: 2026-12-12
 - [x] Auto-start installed (Scheduled Task "AURA AI", verified auto-restart after a crash)
 - [ ] Private offline speech (Whisper) instead of browser cloud speech
 
+## Milestone 2D — Hands-free assistant  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] Cloud brain: OpenAI-compatible provider (Groq, `openai/gpt-oss-120b`) + automatic fallback to Ollama; key only in `.env`, redacted from logs
+- [x] Cloud understanding of free-form English / Urdu / Roman Urdu requests (JSON, validated by code; rules as fallback)
+- [x] Always-on listening (Edge speech), auto-restart, pauses while AURA speaks; "mute" / "AURA suno"; music mode (wake word "AURA" while a song plays)
+- [x] Natural voices (Microsoft Edge ★ voices), voice picker, speed and pitch, sentence chunking
+- [x] YouTube results via yt-dlp → "teesra wala chala do"; play directly ("Atif Aslam ka gaana chalao")
+- [x] Media keys: volume up/down/set, mute sound, pause/play, next/previous (no extra packages)
+- [x] Voice approvals: "haan kar do" approves, "nahi" cancels the waiting card
+- [x] Desktop app window (Edge app mode) + Desktop/Start menu/Startup shortcuts; `restart-aura.ps1`
+- [x] Tests: backend 130, frontend 39; live-verified YouTube list and volume keys
+- [ ] You: add a free Groq key to `.env` (see README) and try it hands-free
+- [ ] Later: private offline recognition (Whisper or Groq Whisper) and a wake word that works with the window closed
+
 ## Milestone 2B — Agent Actions & Desktop  *(proposed, see docs/agent-actions-plan.md)*
 - [!] Your review of the plan and the order of steps
 - [x] Approval engine: pending actions, approval cards ("Kya mein ye kaam kar loon?"), executor, verifier, audit log
 - [ ] Windows tools (allowed folders only, Recycle Bin for deletes, open app/URL, system info)
-- [ ] Desktop: install as app, auto-start, tray icon, Windows notifications for approvals
+- [x] Desktop: app window, auto-start, Windows notifications
+- [ ] Tray icon
 - [ ] Encrypted token storage (Windows Credential Manager key)
 - [ ] Google OAuth (your own Cloud project): Gmail read/draft/send, Calendar
 - [ ] LinkedIn: drafts + official "Share on LinkedIn" (no scraping/automation)

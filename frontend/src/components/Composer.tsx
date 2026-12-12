@@ -17,7 +17,6 @@ const isTouch = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
 
 export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps) {
   const [text, setText] = useState("");
-  const [voiceError, setVoiceError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const voice = useVoice();
 
@@ -43,30 +42,14 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
     }
   };
 
-  const toggleMic = () => {
-    setVoiceError(null);
-    if (voice.listening) {
-      voice.stopListening();
-      return;
-    }
-    voice.listen({
-      onInterim: (interim) => {
-        setText(interim);
-        requestAnimationFrame(resize);
-      },
-      onFinal: (finalText) => {
-        setText("");
-        onSend(finalText, true);
-      },
-      onError: setVoiceError,
-    });
-  };
+  const listeningOn = voice.mode !== "off";
+  const toggleMic = () => (listeningOn ? voice.stopHandsFree() : voice.startHandsFree());
 
   return (
     <div className="composer-wrap">
-      {voiceError && (
+      {voice.error && (
         <p className="composer-error" role="alert">
-          {voiceError}
+          {voice.error}
         </p>
       )}
       <form className="composer" onSubmit={submit}>
@@ -77,10 +60,14 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
           id="message"
           ref={ref}
           rows={1}
-          value={text}
+          value={text || (voice.mode === "listening" ? voice.interim : "")}
           maxLength={MAX_LENGTH}
           placeholder={
-            disabled ? "AURA's model is offline…" : voice.listening ? "Listening… boliye" : "Message AURA…"
+            disabled
+              ? "AURA's model is offline…"
+              : voice.mode === "listening"
+                ? "Sun rahi hoon… boliye"
+                : "Message AURA…"
           }
           disabled={disabled}
           onChange={(event) => {
@@ -89,13 +76,13 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
           }}
           onKeyDown={onKeyDown}
         />
-        {voice.canListen && !streaming && (
+        {voice.canListen && (
           <button
             type="button"
-            className={voice.listening ? "mic listening" : "mic"}
-            aria-label={voice.listening ? "Stop listening" : "Speak to AURA"}
-            aria-pressed={voice.listening}
-            disabled={disabled}
+            className={`mic ${voice.mode}`}
+            aria-label={listeningOn ? "Turn off hands-free listening" : "Turn on hands-free listening"}
+            aria-pressed={listeningOn}
+            title={listeningOn ? "Hands-free is on: just talk. Click to switch off." : "Switch on hands-free: AURA keeps listening"}
             onClick={toggleMic}
           >
             <Icon name="mic" size={20} />

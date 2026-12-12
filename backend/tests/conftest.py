@@ -1,5 +1,6 @@
 """Shared test fixtures. Every test gets its own temporary database, a fake AI model,
-a fake browser launcher and a recording notifier, so tests never touch the real system."""
+a fake browser launcher, fake YouTube search, fake media keys and a recording notifier,
+so tests never touch the real system."""
 
 import json
 from collections.abc import Iterator
@@ -48,6 +49,39 @@ def browser() -> FakeBrowser:
     return FakeBrowser()
 
 
+FAKE_VIDEOS = [
+    {"id": f"video{n:06d}", "title": f"Song number {n}", "channel": "Channel", "duration": 200 + n}
+    for n in range(1, 6)
+]
+
+
+class FakeYoutube:
+    def __init__(self) -> None:
+        self.queries: list[tuple[str, int]] = []
+
+    def __call__(self, query: str, limit: int) -> list[dict[str, Any]]:
+        self.queries.append((query, limit))
+        return FAKE_VIDEOS[:limit]
+
+
+class FakeMediaKeys:
+    def __init__(self) -> None:
+        self.pressed: list[tuple[str, int]] = []
+
+    def __call__(self, key: str, times: int) -> None:
+        self.pressed.append((key, times))
+
+
+@pytest.fixture
+def youtube() -> FakeYoutube:
+    return FakeYoutube()
+
+
+@pytest.fixture
+def media_keys() -> FakeMediaKeys:
+    return FakeMediaKeys()
+
+
 @pytest.fixture
 def notifier() -> RecordingNotifier:
     return RecordingNotifier()
@@ -55,9 +89,17 @@ def notifier() -> RecordingNotifier:
 
 @pytest.fixture
 def client(
-    settings: Settings, fake_provider: FakeProvider, browser: FakeBrowser, notifier: RecordingNotifier
+    settings: Settings,
+    fake_provider: FakeProvider,
+    browser: FakeBrowser,
+    notifier: RecordingNotifier,
+    youtube: FakeYoutube,
+    media_keys: FakeMediaKeys,
 ) -> Iterator[TestClient]:
-    app = create_app(settings, ai_provider=fake_provider, open_url=browser, notifier=notifier)
+    app = create_app(
+        settings, ai_provider=fake_provider, open_url=browser, notifier=notifier,
+        youtube_search=youtube, media_key=media_keys,
+    )
     # Using the client as a context manager runs startup (migrations) and shutdown.
     with TestClient(app, headers={CLIENT_HEADER: "test"}) as test_client:
         yield test_client

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.modules.actions import service
-from app.modules.actions.executors import ExecutionContext
+from app.modules.actions.executors import context_from_app
 from app.modules.actions.models import PendingAction
 from app.modules.actions.schemas import ActionOut, ApproveRequest
 
@@ -37,11 +37,7 @@ def approve_action(
     action_id: int, body: ApproveRequest, request: Request, db: Session = Depends(get_db)
 ):
     action = _get_or_404(db, action_id)
-    ctx = ExecutionContext(
-        db=db,
-        timezone=request.app.state.settings.timezone,
-        open_url=request.app.state.open_url,
-    )
+    ctx = context_from_app(request.app, db)
     try:
         service.approve(db, action, ctx, body.edits)
     except service.ActionStateError as exc:

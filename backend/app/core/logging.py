@@ -8,12 +8,16 @@ _SECRET_PATTERN = re.compile(
 )
 
 
+# API keys that appear on their own (Groq gsk_..., OpenAI sk-..., bearer tokens).
+_KEY_PATTERN = re.compile(r"\b(?:gsk_|sk-|sk_)[A-Za-z0-9_\-]{12,}|(?i:bearer)\s+[A-Za-z0-9._\-]{12,}")
+
+
 class RedactSecretsFilter(logging.Filter):
     """Masks values that look like `password=...`, `token: ...` in log messages."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        redacted = _SECRET_PATTERN.sub(r"\1\2***", message)
+        redacted = _KEY_PATTERN.sub("***", _SECRET_PATTERN.sub(r"\1\2***", message))
         if redacted != message:
             record.msg = redacted
             record.args = None

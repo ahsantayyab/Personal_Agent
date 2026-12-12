@@ -13,7 +13,10 @@
 | Calendar, tasks and reminders (Windows notifications, follow-ups, recurring) | ✅ Done |
 | Approval cards: AURA asks "Kya mein ye kaam kar loon?" before every action | ✅ Done |
 | Open YouTube searches and websites (after approval) | ✅ Done |
-| Voice input and spoken replies (browser speech) | ✅ Done (basic) |
+| Hands-free voice: always listening, "mute" / "AURA suno", natural Microsoft voices | ✅ Done |
+| YouTube: "search karo" → numbered list → "teesra wala chala do"; volume, pause, next | ✅ Done |
+| Smart cloud brain (free Groq key) with automatic fallback to the local model | ✅ Done (needs your key) |
+| Desktop app window (Edge app mode), opens at login | ✅ Done |
 | Run 24/7 (auto-start + auto-restart) | ✅ Script ready |
 | Login (single owner) | ⏳ Milestone 2 |
 | Persistent, user-controlled memory | ⏳ Milestone 3 |
@@ -133,15 +136,35 @@ Reminders only fire while AURA is running. To start it automatically at login an
 
 Logs go to `data\logs\aura.log`. A sleeping or shut-down laptop cannot fire reminders; anything missed is shown when it wakes up.
 
+## Desktop app
+
+```powershell
+.\scripts\install-desktop-app.ps1     # "AURA" on Desktop + Start menu, opens at login (-NoStartup to skip)
+.\scripts\uninstall-desktop-app.ps1   # remove the shortcuts
+```
+
+AURA opens in its own Microsoft Edge window (separate profile in `data\edge-profile`). Allow the microphone once, then press 🎤 once: from then on AURA keeps listening, also after restarts.
+
+## Smarter understanding (free cloud brain)
+
+1. Create a free key at <https://console.groq.com/keys>.
+2. Put it in `.env` (never share it or commit it): `AURA_CLOUD_API_KEY=gsk_...`
+3. Run `.\scripts\restart-aura.ps1`.
+
+With the key, a large model (default `openai/gpt-oss-120b`) understands your requests and writes replies; your messages and upcoming task list are sent to Groq. Without internet or over the free limit, AURA falls back to the local model automatically.
+
 ## Using it
 
 Type or speak (🎤) in Chat, in English or Roman Urdu:
 
 - "kal 10 baje research paper karna hai" → approval card → task + reminder
 - "aaj kya karna hai?" → today's tasks, straight from the database
-- "youtube pe lofi music chalao" / "gmail kholo" → approval card → opens in your browser
+- "youtube pe Atif Aslam ke songs search karo" → numbered list → "teesra wala chala do" → plays
+- "awaz kam karo", "volume 40 kar do", "pause karo", "agla song" → done directly
+- "mute" / "chup ho jao" → AURA stops listening; "AURA suno" / "ab mujhe suno" → listens again
+- While music plays, start commands with "AURA, …" so song lyrics aren't taken as commands
 
-AURA never acts on its own: every action shows a card, and nothing happens until you press **Haan, kar do**.
+Small, harmless things (volume, playback, playing a video you picked) happen directly. Anything important (adding tasks, opening a website) shows a card and waits for **"haan"** (spoken or the button); **"nahi"** cancels.
 
 Voice uses your browser's speech engine. In Chrome and Edge your audio is sent to Google/Microsoft for recognition.
 
