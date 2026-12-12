@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.modules.tasks import service
 from app.modules.tasks.models import Task
-from app.modules.tasks.schemas import SnoozeRequest, TaskCreate, TaskOut, TaskUpdate
+from app.modules.tasks.schemas import SnoozeRequest, TaskCreate, TaskEventOut, TaskOut, TaskUpdate
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -26,9 +26,14 @@ def list_tasks(
     status_filter: Literal["pending", "done", "skipped"] | None = Query(default=None, alias="status"),
     start: datetime | None = None,
     end: datetime | None = None,
+    priority: Literal["low", "normal", "high"] | None = None,
+    category: str | None = Query(default=None, max_length=40),
+    q: str | None = Query(default=None, max_length=100),
     db: Session = Depends(get_db),
 ):
-    return service.list_tasks(db, status=status_filter, start=start, end=end)
+    return service.list_tasks(
+        db, status=status_filter, start=start, end=end, priority=priority, category=category, q=q
+    )
 
 
 @router.post("", response_model=TaskOut, status_code=201)
@@ -41,6 +46,11 @@ def create_task(body: TaskCreate, db: Session = Depends(get_db)):
 @router.get("/{task_id}", response_model=TaskOut)
 def get_task(task_id: int, db: Session = Depends(get_db)):
     return _get_or_404(db, task_id)
+
+
+@router.get("/{task_id}/events", response_model=list[TaskEventOut])
+def task_history(task_id: int, db: Session = Depends(get_db)):
+    return _get_or_404(db, task_id).events
 
 
 @router.patch("/{task_id}", response_model=TaskOut)

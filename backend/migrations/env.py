@@ -1,4 +1,4 @@
-"""Alembic environment: connects migrations to AURA's settings and models."""
+"""Alembic environment: connects migrations to Alexa's settings and models."""
 
 from logging.config import fileConfig
 
@@ -18,8 +18,14 @@ target_metadata = Base.metadata
 
 def _database_url() -> str:
     # Programmatic runs (app startup, tests) pass the URL explicitly;
-    # CLI runs fall back to the AURA settings / .env.
+    # CLI runs fall back to the Alexa settings / .env.
     return config.get_main_option("sqlalchemy.url") or get_settings().database_url
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    """The memory search index (FTS5 virtual table + its shadow tables) is managed by hand
+    in migration 0004; autogenerate must not try to drop it."""
+    return not (type_ == "table" and name.startswith("memories_fts"))
 
 
 def run_migrations_offline() -> None:
@@ -29,6 +35,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         render_as_batch=True,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -43,6 +50,7 @@ def run_migrations_online() -> None:
                 target_metadata=target_metadata,
                 # Batch mode lets ALTER TABLE work on SQLite.
                 render_as_batch=True,
+                include_object=include_object,
             )
             with context.begin_transaction():
                 context.run_migrations()

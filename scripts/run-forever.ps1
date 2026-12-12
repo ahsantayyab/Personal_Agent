@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-    Keep AURA running: start the server and restart it if it ever stops.
+    Keep Alexa running: start the server and restart it if it ever stops.
     Used by the auto-start task (install-autostart.ps1). You can also run it by hand.
 
-    Output goes to data\logs\aura.log (rotated at 5 MB). Secrets are redacted by AURA's logger.
+    Output goes to data\logs\alexa.log (rotated at 5 MB). Secrets are redacted by Alexa's logger.
 #>
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Backend = Join-Path $Root "backend"
 $Python = Join-Path $Backend ".venv\Scripts\python.exe"
 $LogDir = Join-Path $Root "data\logs"
-$Log = Join-Path $LogDir "aura.log"
+$Log = Join-Path $LogDir "alexa.log"
 New-Item -ItemType Directory -Force $LogDir | Out-Null
 
 function Write-Log([string]$Message) {
@@ -35,7 +35,7 @@ while ($true) {
         Move-Item $Log "$Log.old" -Force
     }
 
-    Write-Log "starting AURA"
+    Write-Log "starting Alexa"
     $started = Get-Date
     Push-Location $Backend
     try {
@@ -45,7 +45,7 @@ while ($true) {
     } catch {
         Write-Log "launch error: $($_.Exception.Message)"
     } finally { Pop-Location }
-    Write-Log "AURA stopped (exit code $LASTEXITCODE) - restarting in $delay s"
+    Write-Log "Alexa stopped (exit code $LASTEXITCODE) - restarting in $delay s"
 
     # Back off if it keeps crashing right away; reset after a healthy run.
     if (((Get-Date) - $started).TotalMinutes -gt 5) { $delay = 5 } else { $delay = [Math]::Min($delay * 2, 300) }

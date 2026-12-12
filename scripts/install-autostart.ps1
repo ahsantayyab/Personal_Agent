@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Make AURA start automatically when you log in to Windows and keep it running 24/7.
+    Make Alexa start automatically when you log in to Windows and keep it running 24/7.
 
-    Creates a Windows Scheduled Task "AURA AI" for YOUR user only (no admin needed):
+    Creates a Windows Scheduled Task "Alexa SNA" for YOUR user only (no admin needed):
       - starts at logon, hidden (no window)
-      - runs scripts\run-forever.ps1, which restarts AURA if it crashes
+      - runs scripts\run-forever.ps1, which restarts Alexa if it crashes
       - keeps running on battery, no time limit
     Remove it any time with .\scripts\uninstall-autostart.ps1
 
@@ -16,7 +16,7 @@
 #>
 param([switch]$StartNow)
 $ErrorActionPreference = "Stop"
-$TaskName = "AURA AI"
+$TaskName = "Alexa SNA"
 $Script = Join-Path $PSScriptRoot "run-forever.ps1"
 $Root = Split-Path -Parent $PSScriptRoot
 
@@ -37,9 +37,9 @@ $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" 
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Principal $principal `
-    -Description "Runs AURA AI (local assistant) in the background and keeps reminders working." -Force | Out-Null
+    -Description "Runs Alexa SNA (local assistant) in the background and keeps reminders working." -Force | Out-Null
 
-Write-Host "Installed. AURA will start automatically at every login." -ForegroundColor Green
+Write-Host "Installed. Alexa will start automatically at every login." -ForegroundColor Green
 if (-not $StartNow) { $StartNow = (Read-Host "Start it now? (y/n)") -match '^(y|yes|haan|ha)$' }
 if ($StartNow) {
     Start-ScheduledTask -TaskName $TaskName

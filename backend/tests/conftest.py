@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai.cloud import FallbackProvider
 from app.ai.fake import FakeProvider
 from app.core.config import Settings
 from app.core.security import CLIENT_HEADER
@@ -72,6 +73,24 @@ class FakeMediaKeys:
         self.pressed.append((key, times))
 
 
+class FakeWeb:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+        self.results: list[dict[str, Any]] = [
+            {"title": "Jinnah", "snippet": "Muhammad Ali Jinnah was born on 25 December 1876.",
+             "url": "https://en.wikipedia.org/wiki/Muhammad_Ali_Jinnah", "source": "Wikipedia"}
+        ]
+
+    def __call__(self, query: str, limit: int) -> list[dict[str, Any]]:
+        self.queries.append(query)
+        return self.results[:limit]
+
+
+@pytest.fixture
+def web() -> FakeWeb:
+    return FakeWeb()
+
+
 @pytest.fixture
 def youtube() -> FakeYoutube:
     return FakeYoutube()
@@ -95,14 +114,40 @@ def client(
     notifier: RecordingNotifier,
     youtube: FakeYoutube,
     media_keys: FakeMediaKeys,
+    web: FakeWeb,
 ) -> Iterator[TestClient]:
     app = create_app(
         settings, ai_provider=fake_provider, open_url=browser, notifier=notifier,
-        youtube_search=youtube, media_key=media_keys,
+        youtube_search=youtube, media_key=media_keys, web_search=web,
     )
     # Using the client as a context manager runs startup (migrations) and shutdown.
     with TestClient(app, headers={CLIENT_HEADER: "test"}) as test_client:
+        login(test_client)
         yield test_client
+
+
+@pytest.fixture
+def cloud_client(settings, browser, notifier, youtube, media_keys, web):
+    cloud = FakeProvider()
+    cloud.model = "big-cloud-model"
+    local = FakeProvider()
+    provider = FallbackProvider(cloud, local)
+    app = create_app(
+        settings, ai_provider=provider, open_url=browser, notifier=notifier,
+        youtube_search=youtube, media_key=media_keys, web_search=web,
+    )
+    with TestClient(app, headers={CLIENT_HEADER: "test"}) as test_client:
+        login(test_client)
+        yield test_client, cloud, local
+
+
+TEST_PASSWORD = "correct horse battery"
+
+
+def login(test_client: TestClient) -> None:
+    """Create the owner account (first run) and keep the session cookie on the client."""
+    response = test_client.post("/api/auth/setup", json={"password": TEST_PASSWORD})
+    assert response.status_code == 200, response.text
 
 
 def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:

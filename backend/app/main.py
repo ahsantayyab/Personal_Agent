@@ -25,16 +25,21 @@ from app.db.session import create_db_engine, create_session_factory
 from app.frontend import mount_frontend
 from app.modules.actions.router import router as actions_router
 from app.modules.ai_status.router import router as ai_status_router
+from app.modules.auth.router import router as auth_router
+from app.modules.auth.service import LoginThrottle
 from app.modules.chat.router import router as chat_router
 from app.modules.health.router import router as health_router
 from app.modules.desktop.media import press_media_key
+from app.modules.desktop.websearch import web_search as search_web
 from app.modules.desktop.youtube import search_youtube
 from app.modules.notifications.desktop import DesktopNotifier, Notifier
+from app.modules.memory.router import router as memory_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.planning.router import router as planning_router
 from app.modules.tasks.router import router as tasks_router
 from app.scheduler.worker import SchedulerWorker
 
-logger = logging.getLogger("aura")
+logger = logging.getLogger("alexa")
 
 
 def create_app(
@@ -44,6 +49,7 @@ def create_app(
     notifier: Notifier | None = None,
     youtube_search: Callable[[str, int], list[dict]] | None = None,
     media_key: Callable[[str, int], None] | None = None,
+    web_search: Callable[[str, int], list[dict]] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -86,14 +92,19 @@ def create_app(
     app.state.open_url = open_url or webbrowser.open
     app.state.youtube_search = youtube_search or search_youtube
     app.state.media_key = media_key or press_media_key
+    app.state.web_search = web_search or search_web
     app.state.notifier = notifier or DesktopNotifier(enabled=settings.desktop_notifications)
     app.state.scheduler = SchedulerWorker(app.state.session_factory, settings, app.state.notifier)
 
-    install_security(app, settings.allowed_hosts)
+    app.state.login_throttle = LoginThrottle()
+    install_security(
+        app, settings.allowed_hosts, require_login=settings.auth_enabled, docs_public=not settings.is_production
+    )
 
     for router in (
         health_router, ai_status_router, chat_router,
         tasks_router, actions_router, notifications_router,
+        auth_router, memory_router, planning_router,
     ):
         app.include_router(router, prefix="/api")
 

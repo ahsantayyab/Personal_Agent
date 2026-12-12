@@ -11,7 +11,7 @@ export function NavBar({ routes, active }: NavBarProps) {
     <nav className="nav" aria-label="Main">
       <div className="nav-brand">
         <img src="/favicon.svg" alt="" width={28} height={28} />
-        <span>AURA</span>
+        <span>Alexa</span>
       </div>
       <ul>
         {routes.map((route) => (

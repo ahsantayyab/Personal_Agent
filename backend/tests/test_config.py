@@ -19,7 +19,7 @@ def test_defaults_are_safe() -> None:
 
 
 def test_log_filter_masks_secrets() -> None:
-    record = logging.LogRecord("aura", logging.INFO, __file__, 1, "login password=%s", ("hunter2",), None)
+    record = logging.LogRecord("alexa", logging.INFO, __file__, 1, "login password=%s", ("hunter2",), None)
     RedactSecretsFilter().filter(record)
     assert "hunter2" not in record.getMessage()
     assert "password=***" in record.getMessage()

@@ -1,6 +1,6 @@
 """Provider-independent interface for language models.
 
-The rest of AURA only talks to `AIProvider`. Adding another runtime (llama.cpp,
+The rest of Alexa only talks to `AIProvider`. Adding another runtime (llama.cpp,
 an Ollama instance on another machine, a cloud API) means writing one new class.
 """
 

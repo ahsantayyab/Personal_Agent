@@ -54,7 +54,7 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
       )}
       <form className="composer" onSubmit={submit}>
         <label htmlFor="message" className="visually-hidden">
-          Message AURA
+          Message Alexa
         </label>
         <textarea
           id="message"
@@ -64,10 +64,10 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
           maxLength={MAX_LENGTH}
           placeholder={
             disabled
-              ? "AURA's model is offline…"
+              ? "Alexa's model is offline…"
               : voice.mode === "listening"
                 ? "Sun rahi hoon… boliye"
-                : "Message AURA…"
+                : "Message Alexa…"
           }
           disabled={disabled}
           onChange={(event) => {
@@ -82,7 +82,7 @@ export function Composer({ streaming, disabled, onSend, onStop }: ComposerProps)
             className={`mic ${voice.mode}`}
             aria-label={listeningOn ? "Turn off hands-free listening" : "Turn on hands-free listening"}
             aria-pressed={listeningOn}
-            title={listeningOn ? "Hands-free is on: just talk. Click to switch off." : "Switch on hands-free: AURA keeps listening"}
+            title={listeningOn ? "Hands-free is on: just talk. Click to switch off." : "Switch on hands-free: Alexa keeps listening"}
             onClick={toggleMic}
           >
             <Icon name="mic" size={20} />

@@ -1,1 +1,1 @@
-"""Things AURA can do on this computer: media keys, YouTube search."""
+"""Things Alexa can do on this computer: media keys, YouTube search."""

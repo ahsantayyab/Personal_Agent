@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-logger = logging.getLogger("aura.frontend")
+logger = logging.getLogger("alexa.frontend")
 
 
 def mount_frontend(app: FastAPI, dist_dir: Path) -> None:

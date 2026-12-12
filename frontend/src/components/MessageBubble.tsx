@@ -24,7 +24,7 @@ export function MessageBubble({ message, onActionChange, onActionResult }: Messa
       <div className="avatar" aria-hidden="true" />
       <div className="bubble">
         {waiting ? (
-          <span className="typing" aria-label="AURA is thinking">
+          <span className="typing" aria-label="Alexa is thinking">
             <span />
             <span />
             <span />
@@ -42,7 +42,7 @@ export function MessageBubble({ message, onActionChange, onActionResult }: Messa
         {message.status === "interrupted" && <p className="message-note">Stopped</p>}
         {message.status === "error" && (
           <p className="message-note error" role="alert">
-            {message.error ?? "AURA couldn't finish this reply."}
+            {message.error ?? "Alexa couldn't finish this reply."}
           </p>
         )}
       </div>

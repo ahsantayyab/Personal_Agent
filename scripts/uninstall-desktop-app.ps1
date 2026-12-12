@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Remove the AURA Desktop / Start menu / Startup shortcuts. Your data is not touched.
+    Remove the Alexa Desktop / Start menu / Startup shortcuts. Your data is not touched.
 #>
 $folders = @(
     [Environment]::GetFolderPath("Desktop"),
@@ -8,6 +8,6 @@ $folders = @(
     [Environment]::GetFolderPath("Startup")
 )
 foreach ($folder in $folders) {
-    $path = Join-Path $folder "AURA.lnk"
+    $path = Join-Path $folder "Alexa.lnk"
     if (Test-Path $path) { Remove-Item $path; Write-Host "Removed $path" }
 }

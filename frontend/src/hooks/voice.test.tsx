@@ -1,10 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { afterWakeWord, isMuteCommand, isUnmuteCommand } from "../lib/voiceCommands";
-import { pickVoice, speechChunks, textForSpeech, useVoice, VoiceProvider } from "./voice";
+import { isEcho, pickVoice, speechChunks, textForSpeech, useVoice, VoiceProvider } from "./voice";
 
 describe("voice phrases", () => {
-  it.each(["mute", "Mute ho jao", "chup ho jao", "AURA mute", "mat suno", "stop listening"])(
+  it.each(["mute", "Mute ho jao", "chup ho jao", "Alexa mute", "mat suno", "stop listening"])(
     "'%s' mutes",
     (text) => expect(isMuteCommand(text)).toBe(true),
   );
@@ -14,18 +14,18 @@ describe("voice phrases", () => {
     (text) => expect(isMuteCommand(text)).toBe(false),
   );
 
-  it.each(["unmute", "ab mujhe suno", "AURA suno", "hey aura", "suno"])("'%s' unmutes", (text) =>
+  it.each(["unmute", "ab mujhe suno", "Alexa suno", "hey alexa", "suno"])("'%s' unmutes", (text) =>
     expect(isUnmuteCommand(text)).toBe(true),
   );
 
-  it("does not treat a request that starts with hey AURA as unmute", () => {
-    expect(isUnmuteCommand("hey aura what time is it")).toBe(false);
+  it("does not treat a request that starts with hey Alexa as unmute", () => {
+    expect(isUnmuteCommand("hey alexa what time is it")).toBe(false);
   });
 
   it("strips the wake word", () => {
-    expect(afterWakeWord("AURA, awaz kam karo")).toBe("awaz kam karo");
-    expect(afterWakeWord("hey aura next song")).toBe("next song");
-    expect(afterWakeWord("aura")).toBe("");
+    expect(afterWakeWord("Alexa, awaz kam karo")).toBe("awaz kam karo");
+    expect(afterWakeWord("hey alexa next song")).toBe("next song");
+    expect(afterWakeWord("alexa")).toBe("");
     expect(afterWakeWord("tum hi ho, ab tum hi ho")).toBeNull();
   });
 });
@@ -132,9 +132,9 @@ describe("hands-free listening", () => {
     act(() => current().hear("awaz kam karo"));
     expect(heard).toHaveLength(1); // ignored while muted
 
-    act(() => current().hear("AURA suno"));
+    act(() => current().hear("Alexa suno"));
     expect(screen.getByTestId("mode")).toHaveTextContent("listening");
-    act(() => current().hear("AURA, awaz kam karo"));
+    act(() => current().hear("Alexa, awaz kam karo"));
     expect(heard).toEqual(["youtube pe naat search karo", "awaz kam karo"]);
   });
 
@@ -153,12 +153,120 @@ describe("hands-free listening", () => {
   });
 
   it("remembers hands-free across restarts", () => {
-    localStorage.setItem("aura.voice", JSON.stringify({ handsFree: true }));
+    localStorage.setItem("alexa.voice", JSON.stringify({ handsFree: true }));
     render(
       <VoiceProvider>
         <Probe heard={[]} />
       </VoiceProvider>,
     );
     expect(screen.getByTestId("mode")).toHaveTextContent("listening");
+  });
+});
+
+// ---------- speaking: streaming sentences, echo and barge-in ----------
+
+class FakeSynth {
+  spoken: SpeechSynthesisUtterance[] = [];
+  cancelled = 0;
+  speak(u: SpeechSynthesisUtterance) {
+    this.spoken.push(u);
+  }
+  cancel() {
+    this.cancelled += 1;
+  }
+  getVoices() {
+    return [];
+  }
+}
+
+class FakeUtterance {
+  lang = "";
+  rate = 1;
+  pitch = 1;
+  voice: unknown = null;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public text: string) {}
+}
+
+function Speaker({ heard }: { heard: string[] }) {
+  const voice = useVoice();
+  voice.setUtteranceHandler((text) => heard.push(text));
+  return (
+    <div>
+      <span data-testid="mode">{voice.mode}</span>
+      <button onClick={voice.startHandsFree}>start</button>
+      <button onClick={() => void voice.speak("Aaj mausam bohat acha hai. Dhoop niklegi aur hawa thandi hogi.")}>
+        talk
+      </button>
+      <button
+        onClick={() => {
+          const stream = voice.beginSpeech();
+          stream.push("Pehla jumla. Doos");
+          (window as unknown as { stream: typeof stream }).stream = stream;
+        }}
+      >
+        stream
+      </button>
+    </div>
+  );
+}
+
+describe("speaking", () => {
+  let synth: FakeSynth;
+  beforeEach(() => {
+    localStorage.clear();
+    FakeRecognition.instances = [];
+    window.webkitSpeechRecognition = FakeRecognition;
+    synth = new FakeSynth();
+    Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+    (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = FakeUtterance;
+  });
+  afterEach(() => {
+    delete window.webkitSpeechRecognition;
+    Reflect.deleteProperty(window, "speechSynthesis");
+  });
+
+  it("recognizes her own voice as echo", () => {
+    expect(isEcho("aaj mausam acha", "Aaj mausam bohat acha hai.")).toBe(true);
+    expect(isEcho("awaz kam karo", "Aaj mausam bohat acha hai.")).toBe(false);
+  });
+
+  it("speaks a streamed reply sentence by sentence", () => {
+    render(
+      <VoiceProvider>
+        <Speaker heard={[]} />
+      </VoiceProvider>,
+    );
+    act(() => screen.getByText("stream").click());
+    expect(synth.spoken.map((u) => u.text)).toEqual(["Pehla jumla."]);
+    const stream = (window as unknown as { stream: { push: (t: string) => void; end: () => Promise<void> } }).stream;
+    act(() => {
+      stream.push("ra jumla.");
+      void stream.end();
+    });
+    expect(synth.spoken.map((u) => u.text)).toEqual(["Pehla jumla.", "Doosra jumla."]);
+  });
+
+  it("stops talking when the user talks over her, but ignores her own echo", () => {
+    const heard: string[] = [];
+    render(
+      <VoiceProvider>
+        <Speaker heard={heard} />
+      </VoiceProvider>,
+    );
+    act(() => screen.getByText("start").click());
+    act(() => screen.getByText("talk").click());
+    expect(screen.getByTestId("mode")).toHaveTextContent("speaking");
+
+    act(() => current().hear("aaj mausam bohat acha hai")); // echo through the speakers
+    expect(heard).toEqual([]);
+    expect(screen.getByTestId("mode")).toHaveTextContent("speaking");
+
+    const cancelsBefore = synth.cancelled;
+    act(() => current().hear("bas karo awaz kam karo"));
+    expect(synth.cancelled).toBeGreaterThan(cancelsBefore);
+    expect(screen.getByTestId("mode")).toHaveTextContent("listening");
+    expect(heard).toEqual(["bas karo awaz kam karo"]);
   });
 });

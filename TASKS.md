@@ -1,4 +1,4 @@
-# AURA AI — Task Tracker
+# Alexa SNA — Task Tracker
 
 Legend: `[x]` done · `[ ]` pending · `[!]` blocked / needs decision
 
@@ -46,9 +46,9 @@ Last updated: 2026-12-12
 - [x] `GET /api/ai/status` (runtime reachable, model installed)
 - [x] Chat UI: live streaming, safe Markdown, Stop, history drawer, delete, suggestions, mobile-friendly composer
 - [x] Graceful handling when Ollama is down or the model is missing (banner + disabled composer)
-- [x] AI model info in Settings; model configured via `AURA_AI_MODEL`
+- [x] AI model info in Settings; model configured via `ALEXA_AI_MODEL`
 - [x] Tests: backend 30, frontend 14; live-verified with qwen3:1.7b (first token 0.3 s when warm)
-- [ ] Basic single-owner authentication (approved: end of M2)
+- [x] Single-owner login: scrypt password, 30-day HttpOnly session cookie, lockout after 5 wrong guesses, change password logs out other devices, first password only from this computer, reset command (2026-12-12)
 
 ## Milestone 2C — Calendar, Reminders, Voice  ✅ *built 2026-12-12 (awaiting your review)*
 - [x] Tasks + reminders + notifications + pending actions tables (migration 0003)
@@ -60,24 +60,32 @@ Last updated: 2026-12-12
 - [x] Recurring tasks (daily / weekly), snooze, skip, reopen
 - [x] Calendar page (week strip + day agenda) and Tasks page (overdue / today / upcoming / anytime)
 - [x] Voice: mic input + spoken replies and reminders (browser speech; en-US, en-IN, ur-PK)
-- [x] Security: Host-header allowlist + `X-AURA-Client` header on all write requests (CSRF protection)
+- [x] Security: Host-header allowlist + `X-Alexa-Client` header on all write requests (CSRF protection)
 - [x] 24/7: `scripts/run-forever.ps1` (auto-restart) + `install-autostart.ps1` / `uninstall-autostart.ps1` (logon task)
 - [x] Tests: backend 101, frontend 17; live-verified chat → approval → reminder
-- [x] Auto-start installed (Scheduled Task "AURA AI", verified auto-restart after a crash)
+- [x] Auto-start installed (Scheduled Task "Alexa SNA", verified auto-restart after a crash)
 - [ ] Private offline speech (Whisper) instead of browser cloud speech
 
 ## Milestone 2D — Hands-free assistant  ✅ *built 2026-12-12 (awaiting your review)*
 - [x] Cloud brain: OpenAI-compatible provider (Groq, `openai/gpt-oss-120b`) + automatic fallback to Ollama; key only in `.env`, redacted from logs
 - [x] Cloud understanding of free-form English / Urdu / Roman Urdu requests (JSON, validated by code; rules as fallback)
-- [x] Always-on listening (Edge speech), auto-restart, pauses while AURA speaks; "mute" / "AURA suno"; music mode (wake word "AURA" while a song plays)
+- [x] Always-on listening (Edge speech), auto-restart, pauses while Alexa speaks; "mute" / "Alexa suno"; music mode (wake word "Alexa" while a song plays)
 - [x] Natural voices (Microsoft Edge ★ voices), voice picker, speed and pitch, sentence chunking
 - [x] YouTube results via yt-dlp → "teesra wala chala do"; play directly ("Atif Aslam ka gaana chalao")
 - [x] Media keys: volume up/down/set, mute sound, pause/play, next/previous (no extra packages)
 - [x] Voice approvals: "haan kar do" approves, "nahi" cancels the waiting card
-- [x] Desktop app window (Edge app mode) + Desktop/Start menu/Startup shortcuts; `restart-aura.ps1`
+- [x] Desktop app window (Edge app mode) + Desktop/Start menu/Startup shortcuts; `restart-alexa.ps1`
 - [x] Tests: backend 130, frontend 39; live-verified YouTube list and volume keys
 - [ ] You: add a free Groq key to `.env` (see README) and try it hands-free
 - [ ] Later: private offline recognition (Whisper or Groq Whisper) and a wake word that works with the window closed
+
+## Milestone 2E — Faster, interruptible, renamed  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] New name **Alexa SNA** ("Alexa" for short) everywhere: code, docs, `ALEXA_` settings, database/log files, Scheduled Task, shortcuts; all data kept (safety copy in `data/backups`)
+- [x] Barge-in: start talking and Alexa stops speaking (echo filter so she doesn't interrupt herself); toggle in Settings
+- [x] Replies are spoken sentence by sentence while they stream (no wait for the full answer)
+- [x] Groq backup model `gpt-oss-20b` + 429 cooldown: no slow fallback to the local model when the big model is busy
+- [x] Not understood / factual question → DuckDuckGo facts → else the cloud model's own knowledge → else opens Google
+- [x] Tests: backend 188, frontend 48; live-verified with Groq (replies 0.5–1.3 s)
 
 ## Milestone 2B — Agent Actions & Desktop  *(proposed, see docs/agent-actions-plan.md)*
 - [!] Your review of the plan and the order of steps
@@ -89,33 +97,33 @@ Last updated: 2026-12-12
 - [ ] Google OAuth (your own Cloud project): Gmail read/draft/send, Calendar
 - [ ] LinkedIn: drafts + official "Share on LinkedIn" (no scraping/automation)
 
-## Milestone 3 — Memory Engine
-- [ ] Memory schema (category, content, source, sensitivity, timestamps)
-- [ ] Categories: conversational context, long-term, project, preferences/routines, activity history
-- [ ] Memory extraction proposals from chat, with user confirmation
-- [ ] Sensitive-information confirmation flow
-- [ ] FTS5 retrieval + relevance limit in prompts
-- [ ] Memory manager UI (view, edit, delete, export)
-- [ ] Evaluate whether embeddings are needed
+## Milestone 3 — Memory Engine  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] Memory schema (category, content, source, sensitive, timestamps), migration 0004
+- [x] Categories: personal, likes & dislikes, routine, projects, people, other
+- [x] "yaad rakhna ke …" / "bhool jao" / "kya yaad hai?" by chat or voice, always with an approval card
+- [x] Sensitive detection (passwords, bank, health, ID numbers…): 🔒, kept local, never sent to any AI
+- [x] FTS5 search; up to 6 relevant non-sensitive memories added to the AI prompt
+- [x] Memory page: list, search, filter, add, edit, delete, export JSON
+- [ ] Evaluate whether embeddings are needed (FTS is enough so far)
 
-## Milestone 4 — Task Management
-- [ ] Task schema (title, description, due, priority, category, status, estimate, recurrence)
-- [ ] Task history / status events
-- [ ] Natural-language task creation via structured output + clarifying questions
-- [ ] Deterministic date/time parsing and validation
-- [ ] Recurring tasks
-- [ ] Task UI (daily list, filters, quick actions)
+## Milestone 4 — Task Management  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] Priority, category, duration; "time not fixed yet" for tasks given only a day (migrations 0004, 0005)
+- [x] Task history (created, edited, rescheduled, done, skipped, reopened, snoozed)
+- [x] Natural-language creation (cloud model + rules) incl. "important hai", "2 ghante"
+- [x] Deterministic time parsing incl. Urdu number words ("saarhe saat", "paune 9", "dedh ghante")
+- [x] Recurring tasks
+- [x] Task UI: priority badge, inline edit, filters in the API
 
-## Milestone 5 — Planning and Scheduling
-- [ ] Planning conversation flow (at a user-chosen time)
-- [ ] Deterministic schedule builder (priorities, durations, breaks, start time)
-- [ ] Approve / edit workflow; approved schedules are never silently overwritten
-- [ ] Reminders table + scheduler worker (restart-safe, catch-up)
-- [ ] Completion follow-ups: complete / postpone / skip
-- [ ] Rescheduling with user consent
-- [ ] Quiet hours, notification frequency, timezone settings
-- [ ] Backend auto-start + Windows power settings guide
-- [ ] Database backup routine
+## Milestone 5 — Planning and Scheduling  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] Evening prompt "Kal ka plan banayein?" at your chosen time (once a day, never in quiet hours)
+- [x] Deterministic planner: fixed times stay, flexible tasks fill gaps by priority with breaks, inside your day
+- [x] "kal ka plan banao (subah 9 baje se)" / Calendar "✨ Plan this day" → card; a new plan replacing an approved one warns first
+- [x] Reminders + scheduler worker (restart-safe, catch-up)
+- [x] Follow-ups: done / snooze / skip
+- [x] Rescheduling with approval ("X wala kaam 4 baje kar do")
+- [x] Quiet hours: "did you finish?" questions wait until morning
+- [x] Auto-start (Scheduled Task) and daily database backup (last 7 kept)
+- [ ] Windows power/sleep settings guide
 
 ## Milestone 6 — iPhone Access
 - [ ] Authentication hardening
@@ -146,5 +154,5 @@ Last updated: 2026-12-12
 ## Blocked / Waiting on Decisions
 | Item | Waiting on |
 |---|---|
-| Ollama install + model download (M2) | Your approval |
 | License | Your choice (M8) |
+| Name "Alexa" is an Amazon trademark: rename or keep before a public release? | Your choice (M8) |

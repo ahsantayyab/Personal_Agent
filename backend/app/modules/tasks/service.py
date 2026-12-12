@@ -8,9 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.core.time import as_utc, utcnow
 from app.modules.notifications.models import Notification
-from app.modules.tasks.models import Reminder, Task
+from app.modules.tasks.models import Reminder, Task, TaskEvent
 
 RECURRENCE_STEP = {"daily": timedelta(days=1), "weekly": timedelta(weeks=1)}
+
+
+def _event(task: Task, kind: str, detail: str = "", now: datetime | None = None) -> None:
+    task.events.append(TaskEvent(kind=kind, detail=detail[:300], at=now or utcnow()))
 
 
 def list_tasks(
@@ -19,11 +23,20 @@ def list_tasks(
     status: str | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
+    priority: str | None = None,
+    category: str | None = None,
+    q: str | None = None,
     limit: int = 500,
 ) -> Sequence[Task]:
     query = select(Task)
     if status:
         query = query.where(Task.status == status)
+    if priority:
+        query = query.where(Task.priority == priority)
+    if category:
+        query = query.where(Task.category == category)
+    if q:
+        query = query.where(Task.title.ilike(f"%{q}%"))
     # SQLite stores UTC without an offset, so always compare in UTC.
     if start:
         query = query.where(Task.scheduled_at >= as_utc(start))
@@ -64,6 +77,9 @@ def create_task(
     duration_minutes: int | None = None,
     recurrence: str = "none",
     notes: str = "",
+    priority: str = "normal",
+    category: str = "",
+    time_flexible: bool = False,
     now: datetime | None = None,
 ) -> Task:
     now = now or utcnow()
@@ -73,8 +89,12 @@ def create_task(
         scheduled_at=as_utc(scheduled_at) if scheduled_at else None,
         duration_minutes=duration_minutes,
         recurrence=recurrence,
+        priority=priority,
+        category=category.strip()[:40],
+        time_flexible=bool(time_flexible and scheduled_at),
     )
     db.add(task)
+    _event(task, "created", now=now)
     _schedule_start_reminder(task, now)
     db.flush()
     return task
@@ -83,9 +103,14 @@ def create_task(
 def update_task(db: Session, task: Task, changes: dict, now: datetime | None = None) -> Task:
     now = now or utcnow()
     reschedule = False
-    for field in ("title", "notes", "duration_minutes", "recurrence"):
-        if changes.get(field) is not None:
-            setattr(task, field, changes[field])
+    edited = [
+        field for field in ("title", "notes", "duration_minutes", "recurrence", "priority", "category")
+        if changes.get(field) is not None and getattr(task, field) != changes[field]
+    ]
+    for field in edited:
+        setattr(task, field, changes[field])
+    if edited:
+        _event(task, "edited", ", ".join(edited), now)
     if changes.get("clear_schedule"):
         task.scheduled_at = None
         reschedule = True
@@ -93,6 +118,8 @@ def update_task(db: Session, task: Task, changes: dict, now: datetime | None = N
         task.scheduled_at = as_utc(changes["scheduled_at"])
         reschedule = True
     if reschedule:
+        task.time_flexible = False  # a time the user (or an approved plan) chose is fixed
+        _event(task, "rescheduled", task.scheduled_at.isoformat() if task.scheduled_at else "no time", now)
         _cancel_reminders(task)
         if task.status == "pending":
             _schedule_start_reminder(task, now)
@@ -115,6 +142,8 @@ def _spawn_next_occurrence(db: Session, task: Task, now: datetime) -> Task | Non
         scheduled_at=next_at,
         duration_minutes=task.duration_minutes,
         recurrence=task.recurrence,
+        priority=task.priority,
+        category=task.category,
         now=now,
     )
 
@@ -126,6 +155,7 @@ def finish_task(db: Session, task: Task, status: str, now: datetime | None = Non
     task.status = status
     task.completed_at = now if status == "done" else None
     task.updated_at = now
+    _event(task, status, now=now)
     _cancel_reminders(task)
     _mark_notifications_read(db, task, now)
     if was_pending:
@@ -139,6 +169,7 @@ def reopen_task(db: Session, task: Task, now: datetime | None = None) -> Task:
     task.status = "pending"
     task.completed_at = None
     task.updated_at = now
+    _event(task, "reopened", now=now)
     _schedule_start_reminder(task, now)
     db.flush()
     return task
@@ -149,6 +180,7 @@ def snooze_task(db: Session, task: Task, minutes: int, now: datetime | None = No
     _cancel_reminders(task)
     _mark_notifications_read(db, task, now)
     task.reminders.append(Reminder(remind_at=now + timedelta(minutes=minutes), kind="start"))
+    _event(task, "snoozed", f"{minutes} min", now)
     task.updated_at = now
     db.flush()
     return task

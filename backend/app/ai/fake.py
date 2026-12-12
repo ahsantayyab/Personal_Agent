@@ -1,4 +1,4 @@
-"""Deterministic provider for tests and for running AURA without a model."""
+"""Deterministic provider for tests and for running Alexa without a model."""
 
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,7 +11,7 @@ class FakeProvider(AIProvider):
 
     def __init__(
         self,
-        reply: str = "Hello! I'm AURA.",
+        reply: str = "Hello! I'm Alexa.",
         *,
         chunk_size: int = 4,
         error: AIProviderError | None = None,

@@ -73,3 +73,24 @@ def test_fallback_title_strips_time_and_fillers() -> None:
 
     text = "kal 10 baje research paper karna hai yaad dilana"
     assert fallback_title(text, parse_when(text, NOW).spans) == "Research paper karna hai"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("kal subah saarhe saat baje gym", "2026-12-13 07:30"),
+        ("kal saat baje", "2026-12-13 07:00"),
+        ("sawa 5 baje", "2026-12-12 17:15"),
+        ("paune 9 baje raat", "2026-12-12 20:45"),
+        ("kal dhai baje", "2026-12-13 14:30"),
+        ("das minute baad chai", "2026-12-12 16:50"),
+        ("aadhe ghante baad call karna", "2026-12-12 17:10"),
+        ("kal do baje meeting hai", "2026-12-13 14:00"),
+    ],
+)
+def test_urdu_number_words_and_fractions(text: str, expected: str) -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2026, 12, 12, 16, 40, tzinfo=ZoneInfo("Asia/Karachi"))
+    assert parse_when(text, now).at.strftime("%Y-%m-%d %H:%M") == expected

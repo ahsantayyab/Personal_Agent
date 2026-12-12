@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Run AURA AI the way it runs day to day: one process, built frontend served by FastAPI.
+    Run Alexa SNA the way it runs day to day: one process, built frontend served by FastAPI.
 
 .PARAMETER Build
     Rebuild the frontend before starting (needed after frontend changes).
@@ -27,7 +27,7 @@ if ($Build -or -not (Test-Path (Join-Path $Frontend "dist\index.html"))) {
 
 Push-Location (Join-Path $Root "backend")
 try {
-    Write-Host "AURA running at http://127.0.0.1:8000 (Ctrl+C to stop)" -ForegroundColor Green
+    Write-Host "Alexa running at http://127.0.0.1:8000 (Ctrl+C to stop)" -ForegroundColor Green
     .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 }
 finally { Pop-Location }

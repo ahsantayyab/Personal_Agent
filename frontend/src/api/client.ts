@@ -1,4 +1,4 @@
-/** Minimal typed fetch wrapper for the AURA API (same origin, `/api/...`). */
+/** Minimal typed fetch wrapper for the Alexa API (same origin, `/api/...`). */
 
 export class ApiError extends Error {
   constructor(
@@ -13,7 +13,11 @@ export class ApiError extends Error {
 const DEFAULT_TIMEOUT_MS = 8000;
 
 /** Required by the backend on state-changing requests (blocks cross-site requests). */
-export const CLIENT_HEADERS = { "X-AURA-Client": "web" } as const;
+export const CLIENT_HEADERS = { "X-Alexa-Client": "web" } as const;
+
+/** Fired when the server says the session is missing or expired: the app shows the login screen. */
+export const AUTH_REQUIRED = "alexa:auth-required";
+const LOGIN_REQUIRED_DETAIL = "Login required";
 
 /** Extract FastAPI's `{"detail": ...}` message when there is one. */
 export async function errorFromResponse(response: Response): Promise<ApiError> {
@@ -24,6 +28,9 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
     else if (Array.isArray(body?.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
   } catch {
     /* not JSON */
+  }
+  if (response.status === 401 && message === LOGIN_REQUIRED_DETAIL) {
+    window.dispatchEvent(new Event(AUTH_REQUIRED));
   }
   return new ApiError(message, response.status);
 }
@@ -54,7 +61,7 @@ export async function apiRequest<T>(
     return (await response.json()) as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    const reason = controller.signal.aborted ? "Request timed out" : "Cannot reach AURA server";
+    const reason = controller.signal.aborted ? "Request timed out" : "Cannot reach Alexa server";
     throw new ApiError(reason, null);
   } finally {
     clearTimeout(timer);

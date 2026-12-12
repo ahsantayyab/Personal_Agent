@@ -86,9 +86,55 @@ def test_status_reports_local_when_cloud_down() -> None:
 
 
 def test_api_keys_are_redacted_from_logs() -> None:
-    record = logging.LogRecord("aura", logging.INFO, __file__, 1, "calling with %s", (f"Bearer {KEY}",), None)
+    record = logging.LogRecord("alexa", logging.INFO, __file__, 1, "calling with %s", (f"Bearer {KEY}",), None)
     RedactSecretsFilter().filter(record)
     assert KEY not in record.getMessage()
-    record = logging.LogRecord("aura", logging.INFO, __file__, 1, f"key is {KEY}", None, None)
+    record = logging.LogRecord("alexa", logging.INFO, __file__, 1, f"key is {KEY}", None, None)
     RedactSecretsFilter().filter(record)
     assert KEY not in record.getMessage()
+
+
+def test_rate_limit_cooldown_skips_requests_until_reset() -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json={}, headers={"retry-after": "30"})
+
+    provider = make(handler)
+    for _ in range(3):
+        with pytest.raises(AIProviderError, match="limit"):
+            run(provider.complete_json([ChatMessage("user", "hi")], {"type": "object"}))
+    assert len(calls) == 1  # no more requests while Groq said "wait 30 s"
+
+
+def test_busy_big_model_uses_small_cloud_model_before_local() -> None:
+    big = make(lambda request: httpx.Response(429, json={}))
+
+    def small_handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["model"] == "openai/gpt-oss-20b"
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"intent": "chat"}'}}]})
+
+    small = CloudProvider(
+        base_url="https://api.groq.com/openai/v1", api_key=KEY, model="openai/gpt-oss-20b",
+        transport=httpx.MockTransport(small_handler),
+    )
+    local = FakeProvider(json_reply={"intent": "local"})
+    provider = FallbackProvider(FallbackProvider(big, small), local)
+
+    assert run(provider.complete_json([ChatMessage("user", "hi")], {})) == {"intent": "chat"}
+    assert provider.answered_by is small
+    assert provider.smart  # still a cloud model
+    assert local.json_calls == []
+
+
+def test_registry_builds_backup_chain() -> None:
+    from app.ai.registry import create_provider
+    from app.core.config import Settings
+
+    settings = Settings(_env_file=None, cloud_api_key="gsk_x", ai_provider="auto")
+    provider = create_provider(settings)
+    assert isinstance(provider, FallbackProvider) and isinstance(provider.primary, FallbackProvider)
+    assert provider.primary.fallback.model == "openai/gpt-oss-20b"
+    none = create_provider(Settings(_env_file=None, cloud_api_key="gsk_x", cloud_backup_model=""))
+    assert isinstance(none.primary, CloudProvider)

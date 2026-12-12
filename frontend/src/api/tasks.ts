@@ -2,6 +2,7 @@ import { apiGet, apiRequest } from "./client";
 
 export type TaskStatus = "pending" | "done" | "skipped";
 export type Recurrence = "none" | "daily" | "weekly";
+export type Priority = "low" | "normal" | "high";
 
 export interface Task {
   id: number;
@@ -11,6 +12,10 @@ export interface Task {
   duration_minutes: number | null;
   status: TaskStatus;
   recurrence: Recurrence;
+  priority: Priority;
+  category: string;
+  /** Day given without a time: the time is a placeholder the day planner may move. */
+  time_flexible: boolean;
   created_at: string;
   completed_at: string | null;
   next_reminder_at: string | null;
@@ -22,6 +27,9 @@ export interface TaskInput {
   duration_minutes?: number | null;
   recurrence?: Recurrence;
   notes?: string;
+  priority?: Priority;
+  category?: string;
+  clear_schedule?: boolean;
 }
 
 export function listTasks(params: { status?: TaskStatus; start?: string; end?: string } = {}) {
@@ -42,5 +50,5 @@ export const snoozeTask = (id: number, minutes = 10) =>
 export const deleteTask = (id: number) => apiRequest<void>("DELETE", `/tasks/${id}`);
 
 /** Tell open pages (Calendar, Tasks) to reload after something changed tasks. */
-export const TASKS_CHANGED = "aura:tasks-changed";
+export const TASKS_CHANGED = "alexa:tasks-changed";
 export const announceTasksChanged = () => window.dispatchEvent(new Event(TASKS_CHANGED));

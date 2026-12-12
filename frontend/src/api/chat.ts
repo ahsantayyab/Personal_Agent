@@ -37,12 +37,13 @@ export const deleteConversation = (id: number) =>
 export interface StreamHandlers {
   onUserMessage: (message: ChatMessage, conversationTitle: string) => void;
   onToken: (text: string) => void;
+  onIntent?: (kind: string) => void;
   onDone: (message: ChatMessage | null) => void;
   onError: (error: string, message: ChatMessage | null) => void;
 }
 
 /**
- * Send a message and stream AURA's reply. Resolves when the stream ends.
+ * Send a message and stream Alexa's reply. Resolves when the stream ends.
  * Abort `signal` to stop generation; the partial reply is kept by the server.
  */
 export async function streamMessage(
@@ -62,7 +63,7 @@ export async function streamMessage(
     });
   } catch (error) {
     if (signal.aborted) throw error;
-    throw new ApiError("Cannot reach AURA server", null);
+    throw new ApiError("Cannot reach Alexa server", null);
   }
   if (!response.ok) throw await errorFromResponse(response);
   if (!response.body) throw new ApiError("Streaming is not supported by this browser", null);
@@ -80,6 +81,9 @@ export async function streamMessage(
         case "user_message":
           handlers.onUserMessage(payload.message, payload.conversation_title);
           break;
+        case "intent":
+          handlers.onIntent?.(payload.kind);
+          break;
         case "token":
           handlers.onToken(payload.text);
           break;
@@ -95,5 +99,5 @@ export async function streamMessage(
     }
   }
 
-  if (!finished) handlers.onError("Connection to AURA was lost.", null);
+  if (!finished) handlers.onError("Connection to Alexa was lost.", null);
 }

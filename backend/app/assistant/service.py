@@ -11,6 +11,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -29,14 +30,21 @@ from app.modules.actions.executors import (
     ExecutionContext,
     MediaPayload,
     OpenUrlPayload,
+    WebSearchPayload,
+    ApplyPlanPayload,
+    ForgetMemoryPayload,
+    RescheduleTaskPayload,
+    SaveMemoryPayload,
     YoutubePlayPayload,
     YoutubeResultsPayload,
     format_local,
 )
 from app.modules.actions.models import PendingAction
+from app.modules.memory import service as memory_service
+from app.modules.planning import service as planning_service
 from app.modules.tasks.models import Task
 
-logger = logging.getLogger("aura.assistant")
+logger = logging.getLogger("alexa.assistant")
 
 TITLE_SCHEMA = {
     "type": "object",
@@ -224,6 +232,173 @@ def _local_iso(value: str | None, now_local: datetime) -> datetime | None:
     return parsed
 
 
+ANSWER_PROMPT = """You are Alexa, a warm personal assistant. Answer the user's question in 1-3 short spoken \
+sentences, in the same language and style they used (Roman Urdu if they wrote Roman Urdu). Use ONLY the facts \
+below; if they don't answer the question, say briefly what you found. No lists, no links.
+
+Facts found on the web:
+{facts}"""
+
+KNOWLEDGE_PROMPT = """You are Alexa, a warm personal assistant. A web lookup found nothing for the user's question. \
+If you are SURE of the answer (a well-known, stable fact), answer in 1-2 short spoken sentences in the same \
+language and style the user used. If you are not sure, or it depends on recent events, prices or news, reply with \
+exactly: UNKNOWN"""
+
+
+async def _web_answer(
+    kind: str,
+    query: str,
+    text: str,
+    *,
+    provider: AIProvider,
+    session_factory: sessionmaker[Session],
+    make_context: Callable[[Session], ExecutionContext],
+    conversation_id: int,
+) -> AssistantReply:
+    """Look it up; answer from the facts found, or open a Google search if nothing was found."""
+    payload = WebSearchPayload(query=query)
+    results: list[dict[str, Any]] = []
+    if kind == "web_search":
+        with session_factory() as db:
+            action = action_service.run_now(db, "web_search", payload, make_context(db), conversation_id=conversation_id)
+            db.commit()
+            results = (action.result or {}).get("results") or [] if action.status == "done" else []
+    if results:
+        facts = "\n".join(f"- {r['snippet']}" for r in results)
+        try:
+            answer = (await provider.chat([
+                ChatMessage("system", ANSWER_PROMPT.format(facts=facts)),
+                ChatMessage("user", text),
+            ])).strip()
+        except AIProviderError:
+            answer = results[0]["snippet"]
+        sources = ", ".join(sorted({f"[{r['source']}]({r['url']})" for r in results if r.get("url")}))
+        return AssistantReply(answer + (f"\n\nSource: {sources}" if sources else ""), used_model=True)
+
+    if kind == "web_search" and hasattr(provider, "primary"):
+        # Nothing found online, but the big cloud model knows many facts: let it answer if it is sure.
+        try:
+            known = (await provider.chat([
+                ChatMessage("system", KNOWLEDGE_PROMPT),
+                ChatMessage("user", text),
+            ])).strip()
+        except AIProviderError:
+            known = ""
+        if known and "UNKNOWN" not in known.upper() and getattr(provider, "smart", False):
+            return AssistantReply(known, used_model=True)
+
+    with session_factory() as db:
+        action = action_service.run_now(db, "google_search", payload, make_context(db), conversation_id=conversation_id)
+        db.commit()
+        if action.status != "done":
+            return AssistantReply("Maaf kijiye, search nahi khul saka.", action_id=action.id)
+        prefix = "" if kind == "google_search" else "Iska pakka jawab mere paas nahi tha, is liye "
+        return AssistantReply(f"{prefix}Google par “{query}” search khol diya hai. 🔎", action_id=action.id)
+
+
+def _find_task(db: Session, title: str) -> Task | None:
+    """Best match for a task the user named (pending tasks first)."""
+    wanted = title.lower().strip()
+    candidates = db.scalars(select(Task).order_by((Task.status == "pending").desc(), Task.id.desc()).limit(200)).all()
+    best, best_score = None, 0.0
+    for task in candidates:
+        name = task.title.lower()
+        score = SequenceMatcher(None, wanted, name).ratio()
+        if wanted in name or name in wanted:
+            score += 0.5
+        if task.status == "pending":
+            score += 0.1
+        if score > best_score:
+            best, best_score = task, score
+    return best if best_score >= 0.55 else None
+
+
+def _memory_or_planning(
+    intent: Intent,
+    text: str,
+    session_factory: sessionmaker[Session],
+    timezone: str,
+    now_local: datetime,
+    conversation_id: int,
+) -> AssistantReply:
+    with session_factory() as db:
+        if intent.kind == "list_memories":
+            memories = memory_service.list_memories(db)[:15]
+            if not memories:
+                return AssistantReply(
+                    "Abhi mujhe aap ke baare mein kuch yaad nahi. Boliye, jaise: “yaad rakhna ke mujhe chai pasand hai”."
+                )
+            lines = [f"- {'🔒 ' if m.sensitive else ''}{m.content}" for m in memories]
+            return AssistantReply("**Mujhe ye yaad hai:**\n" + "\n".join(lines))
+
+        if intent.kind == "remember":
+            content = (intent.content or "").strip()
+            if not content:
+                return AssistantReply("Kya yaad rakhna hai? Poori baat boliye.")
+            sensitive = bool(intent.sensitive) or memory_service.looks_sensitive(content)
+            payload = SaveMemoryPayload(content=content, category=intent.category or "other", sensitive=sensitive)
+            note = (
+                "\n\n🔒 Ye sensitive lag raha hai: main ise sirf is computer par rakhungi aur kisi AI ko nahi bhejungi."
+                if sensitive else ""
+            )
+            action = action_service.propose(db, "save_memory", payload, timezone=timezone, conversation_id=conversation_id)
+            db.commit()
+            return AssistantReply(f"Kya mein ye yaad rakh loon?\n\n**{content}**{note}", action_id=action.id)
+
+        if intent.kind == "forget":
+            memory = memory_service.find_best(db, intent.query or text)
+            if memory is None:
+                return AssistantReply("Mujhe aisi koi baat yaad nahi. Memory page par sab dekh sakte hain.")
+            payload = ForgetMemoryPayload(memory_id=memory.id, content=memory.content[:1000])
+            action = action_service.propose(db, "forget_memory", payload, timezone=timezone, conversation_id=conversation_id)
+            db.commit()
+            return AssistantReply(f"Kya mein ye bhool jaoon?\n\n**{memory.content}**", action_id=action.id)
+
+        if intent.kind == "reschedule_task":
+            task = _find_task(db, intent.title or "")
+            when = _local_iso(intent.when_iso, now_local)
+            if when is None:  # rules: read the time from the sentence
+                parsed = parse_when(text, now_local)
+                when = parsed.at if parsed.at is not None and parsed.has_time else None
+            if task is None:
+                return AssistantReply(f"“{intent.title}” naam ka koi task nahi mila. Tasks page par check kar lein?")
+            if when is None:
+                return AssistantReply(f"**{task.title}** kis waqt kar doon? Din aur time boliye.")
+            payload = RescheduleTaskPayload(task_id=task.id, title=task.title, scheduled_at=when)
+            action = action_service.propose(db, "reschedule_task", payload, timezone=timezone, conversation_id=conversation_id)
+            db.commit()
+            old = format_local(task.scheduled_at, timezone) if task.scheduled_at else "bina time"
+            return AssistantReply(
+                f"Kya mein **{task.title}** ko {old} se {format_local(when, timezone)} par kar doon?", action_id=action.id
+            )
+
+        # plan_day
+        day = now_local.date() + timedelta(days=1 if intent.scope == "tomorrow" else 0)
+        start = intent.start
+        if start is None:
+            when = parse_when(text, now_local)
+            if when.at is not None and when.has_time:
+                start = when.at.astimezone(now_local.tzinfo).strftime("%H:%M")
+        plan = planning_service.propose_plan(db, day, timezone=timezone, now_local=now_local, start_at=start)
+        label = "Kal" if intent.scope == "tomorrow" else "Aaj"
+        if not plan.items:
+            db.commit()
+            return AssistantReply(
+                f"{label} ke liye plan karne ko koi kaam nahi hai. Pehle kaam batayein, jaise "
+                "“research paper karna hai 2 ghante”, phir main plan bana doongi."
+            )
+        replaced = planning_service.approved_plan_for(db, plan.date)
+        payload = ApplyPlanPayload(plan_id=plan.id, date=plan.date, count=len(plan.items))
+        action = action_service.propose(db, "apply_plan", payload, timezone=timezone, conversation_id=conversation_id)
+        db.commit()
+        warning = "\n\n⚠️ Is din ka ek plan pehle se approved hai; “haan” bolne par ye naya plan us ki jagah le lega." if replaced else ""
+        return AssistantReply(
+            f"{label} ka plan ye raha:\n\n{planning_service.plan_text(plan)}{warning}\n\n"
+            "Kya mein ye plan laga doon? Har kaam ka reminder set ho jayega.",
+            action_id=action.id,
+        )
+
+
 async def handle_intent(
     intent: Intent,
     text: str,
@@ -282,6 +457,16 @@ async def handle_intent(
         video = results[intent.number - 1]
         direct = ("youtube_play", YoutubePlayPayload(video_id=video["id"], title=video["title"]))
 
+    if intent.kind in ("remember", "forget", "list_memories", "plan_day", "reschedule_task"):
+        return _memory_or_planning(intent, text, session_factory, timezone, now_local, conversation_id)
+
+    if intent.kind in ("web_search", "google_search"):
+        query = intent.query or text
+        return await _web_answer(
+            intent.kind, query, text, provider=provider, session_factory=session_factory,
+            make_context=make_context, conversation_id=conversation_id,
+        )
+
     if direct is not None:
         kind, payload = direct
         with session_factory() as db:
@@ -313,20 +498,30 @@ async def handle_intent(
         at = when.at
         guessed = when.at is not None and not when.has_time
         model_time = _local_iso(intent.when_iso, now_local)
+        if model_time and not when.has_time and (model_time.hour, model_time.minute) == (0, 0):
+            # "kal gym jana hai": the model gives 00:00 for a date without a time. Keep the
+            # day, use the rules' placeholder time (09:00), and let the day planner move it.
+            if at is None or as_utc(at).astimezone(model_time.tzinfo).date() != model_time.date():
+                at = model_time.replace(hour=9)
+            guessed = True
+            model_time = None
         if model_time and (
             at is None or not when.has_date
             or as_utc(at).astimezone(model_time.tzinfo).date() == model_time.date()
         ):
             # The cloud model reads phrases like "saarhe aath" better; the rules act as a date check.
             at, guessed = model_time, False
-        title = clean_task_title(intent.title or "", text, when.spans)
+        title = clean_task_title(intent.title or "", when.text, when.spans)
         if not title:
-            title = clean_task_title(await extract_task_title(provider, text), text, when.spans)
+            title = clean_task_title(await extract_task_title(provider, text), when.text, when.spans)
             used_model = True
         payload = CreateTaskPayload(
-            title=title or fallback_title(text, when.spans),
+            title=title or fallback_title(when.text, when.spans),
             scheduled_at=at,
             recurrence=intent.recurrence if intent.recurrence in ("daily", "weekly") else "none",
+            priority=intent.priority or "normal",
+            category=intent.task_category or "",
+            duration_minutes=intent.duration,
             time_guessed=guessed,
         )
         if payload.scheduled_at:

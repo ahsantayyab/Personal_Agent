@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-logger = logging.getLogger("aura.youtube")
+logger = logging.getLogger("alexa.youtube")
 
 
 def search_youtube(query: str, limit: int = 5) -> list[dict[str, Any]]:

@@ -1,11 +1,12 @@
 """Chat API. Replies stream as Server-Sent Events (SSE).
 
-Messages that ask AURA to *do* something get a single reply instead of an LLM stream:
+Messages that ask Alexa to *do* something get a single reply instead of an LLM stream:
 harmless things (volume, YouTube list, playing a picked video) are done directly; anything
 important gets an approval card (`message.action`) that waits for "haan" or the button.
 
 Event sequence for POST /api/chat/conversations/{id}/messages:
     user_message  {"message": MessageOut, "conversation_title": str}
+    intent        {"kind": "chat" | "create_task" | ...}
     token         {"text": "..."}               (repeated)
     done          {"message": MessageOut}       on success
     error         {"error": str, "message": MessageOut | null}   if the model fails
@@ -30,6 +31,7 @@ from app.core.time import local_now, utcnow
 from app.db.session import get_db
 from app.modules.actions.executors import context_from_app
 from app.modules.chat import service
+from app.modules.memory import service as memory_service
 from app.modules.chat.models import Conversation
 from app.modules.chat.schemas import (
     ConversationDetail,
@@ -38,7 +40,7 @@ from app.modules.chat.schemas import (
     MessageOut,
 )
 
-logger = logging.getLogger("aura.chat")
+logger = logging.getLogger("alexa.chat")
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -79,7 +81,7 @@ FAST_KINDS = {"confirm", "deny", "media", "play_result"}
 
 def _model_name(provider: AIProvider) -> str:
     """The model that actually answered (cloud, or the local fallback)."""
-    return getattr(provider, "last_used", provider).model
+    return getattr(provider, "answered_by", provider).model
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -127,8 +129,9 @@ def send_message(
     now_local = local_now(settings.timezone)
     state = assistant.conversation_state(db, conversation_id, utcnow())
     upcoming = assistant.upcoming_for_prompt(db, now_local, settings.timezone)
+    memories = memory_service.relevant_for_prompt(db, body.content)
     prompt = [
-        ChatMessage("system", build_system_prompt(now_local, settings.timezone, upcoming)),
+        ChatMessage("system", build_system_prompt(now_local, settings.timezone, upcoming, memories)),
         *history,
         ChatMessage("user", body.content),
     ]
@@ -148,6 +151,7 @@ def send_message(
         understood = await understand(
             provider, body.content, now_local=now_local, timezone=settings.timezone,
             has_pending=state.pending is not None, results=state.results, history=history,
+            tasks=upcoming,
         )
         return understood or rules
 
@@ -201,6 +205,8 @@ def send_message(
     async def event_stream() -> AsyncIterator[str]:
         yield _sse("user_message", first_event)
         intent = await decide()
+        # Tells the page early whether this is a normal (streamed) reply, so it can start speaking at once.
+        yield _sse("intent", {"kind": intent.kind})
         body_stream = chat_reply() if intent.kind == "chat" else action_reply(intent)
         async for event in body_stream:
             yield event

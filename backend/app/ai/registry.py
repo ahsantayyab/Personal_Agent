@@ -19,15 +19,23 @@ def create_provider(settings: Settings) -> AIProvider:
     key = settings.cloud_api_key.get_secret_value().strip() if settings.cloud_api_key else ""
     if settings.ai_provider == "ollama" or not key:
         if settings.ai_provider == "cloud":
-            raise ValueError("AURA_AI_PROVIDER=cloud needs AURA_CLOUD_API_KEY")
+            raise ValueError("ALEXA_AI_PROVIDER=cloud needs ALEXA_CLOUD_API_KEY")
         return local
-    cloud = CloudProvider(
-        base_url=settings.cloud_base_url,
-        api_key=key,
-        model=settings.cloud_model,
-        temperature=settings.ai_temperature,
-        timeout_seconds=settings.cloud_timeout_seconds,
-    )
+    def cloud_model(model: str) -> CloudProvider:
+        return CloudProvider(
+            base_url=settings.cloud_base_url,
+            api_key=key,
+            model=model,
+            temperature=settings.ai_temperature,
+            timeout_seconds=settings.cloud_timeout_seconds,
+        )
+
+    cloud: AIProvider = cloud_model(settings.cloud_model)
+    backup = (settings.cloud_backup_model or "").strip()
+    if backup and backup != settings.cloud_model:
+        # Each Groq model has its own rate limit: when the big one is busy, a smaller cloud
+        # model is still much faster than the local one.
+        cloud = FallbackProvider(cloud, cloud_model(backup))
     return FallbackProvider(cloud, local)
 
 

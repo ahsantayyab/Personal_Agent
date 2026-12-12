@@ -9,7 +9,7 @@ from app.db.base import Base
 
 
 class PendingAction(Base):
-    """Something AURA wants to do. Nothing happens until the user approves it.
+    """Something Alexa wants to do. Nothing happens until the user approves it.
 
     Lifecycle: awaiting -> (rejected) | executing -> done | failed.
     The row is also the audit log: what was proposed, what was approved, what ran,

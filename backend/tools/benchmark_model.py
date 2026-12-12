@@ -1,7 +1,7 @@
 """Benchmark a local Ollama model on this machine.
 
 Measures load time, prompt/generation speed, model RAM, and how reliably the model
-returns valid structured JSON (the way AURA will extract tasks from conversation).
+returns valid structured JSON (the way Alexa will extract tasks from conversation).
 
 Uses only the Python standard library. Usage (from the `backend` folder):
 
@@ -20,15 +20,15 @@ import urllib.request
 from typing import Any
 
 OLLAMA_URL = "http://127.0.0.1:11434"
-NUM_CTX = 4096  # the context window AURA plans to use
+NUM_CTX = 4096  # the context window Alexa plans to use
 
 SYSTEM_PROMPT = (
-    "You are AURA, a friendly, supportive personal assistant. "
+    "You are Alexa, a friendly, supportive personal assistant. "
     "Reply concisely and naturally. Never invent facts about the user."
 )
 
 CHAT_PROMPTS = [
-    "Hi AURA! Introduce yourself in two sentences.",
+    "Hi Alexa! Introduce yourself in two sentences.",
     "Tomorrow I need to work on my research paper, study deep learning, and complete "
     "my university application. I want to wake up at 10 AM. Help me think about how "
     "to organize the day.",
@@ -87,7 +87,7 @@ def chat(model: str, prompt: str, **extra: Any) -> dict[str, Any]:
                 {"role": "user", "content": prompt},
             ],
             "stream": False,
-            "think": False,  # Qwen3 "thinking" mode is slow on CPU; AURA disables it for chat
+            "think": False,  # Qwen3 "thinking" mode is slow on CPU; Alexa disables it for chat
             "options": {"num_ctx": NUM_CTX, "temperature": 0.3},
             **extra,
         },

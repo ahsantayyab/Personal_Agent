@@ -31,7 +31,7 @@ def configure_logging(level: str = "INFO") -> None:
     )
     handler.addFilter(RedactSecretsFilter())
 
-    root = logging.getLogger("aura")
+    root = logging.getLogger("alexa")
     root.handlers[:] = [handler]
     root.setLevel(level)
     root.propagate = False

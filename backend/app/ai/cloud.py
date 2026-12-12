@@ -21,7 +21,7 @@ from app.ai.provider import (
     ProviderStatus,
 )
 
-logger = logging.getLogger("aura.ai")
+logger = logging.getLogger("alexa.ai")
 
 
 class CloudProvider(AIProvider):
@@ -47,6 +47,11 @@ class CloudProvider(AIProvider):
             transport=transport,
         )
         self._status_cache: tuple[float, ProviderStatus] | None = None
+        self._cooldown_until = 0.0  # after a 429: don't call again until the limit resets
+
+    def _check_cooldown(self) -> None:
+        if time.monotonic() < self._cooldown_until:
+            raise AIProviderError("Cloud model limit reached for now.")
 
     def _payload(self, messages: list[ChatMessage], **extra: Any) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -61,6 +66,7 @@ class CloudProvider(AIProvider):
         return payload
 
     async def stream_chat(self, messages: list[ChatMessage]) -> AsyncIterator[str]:
+        self._check_cooldown()
         try:
             async with self._client.stream(
                 "POST", "/chat/completions", json=self._payload(messages, stream=True)
@@ -101,6 +107,7 @@ class CloudProvider(AIProvider):
             msgs[0] = ChatMessage("system", msgs[0].content + "\n\n" + instruction)
         else:
             msgs.insert(0, ChatMessage("system", instruction))
+        self._check_cooldown()
         payload = self._payload(msgs, response_format={"type": "json_object"})
         payload["temperature"] = 0
         try:
@@ -150,8 +157,14 @@ class CloudProvider(AIProvider):
     def _http_error(self, response: httpx.Response) -> AIProviderError:
         code = response.status_code
         if code == 401:
-            return AIProviderError("The cloud API key is wrong or expired. Check AURA_CLOUD_API_KEY in .env.")
+            return AIProviderError("The cloud API key is wrong or expired. Check ALEXA_CLOUD_API_KEY in .env.")
         if code == 429:
+            try:
+                wait = float(response.headers.get("retry-after", "10"))
+            except ValueError:
+                wait = 10.0
+            self._cooldown_until = time.monotonic() + min(max(wait, 1.0), 300.0)
+            logger.info("Cloud model %s rate-limited for %.0f s", self.model, wait)
             return AIProviderError("Cloud model limit reached for now.")
         if code == 404:
             return AIProviderError(f"The cloud model '{self.model}' was not found.")
@@ -159,7 +172,8 @@ class CloudProvider(AIProvider):
 
 
 class FallbackProvider(AIProvider):
-    """Use `primary` (cloud); if it fails before replying, use `fallback` (local Ollama)."""
+    """Use `primary`; if it fails before replying, use `fallback`. Chains nest:
+    FallbackProvider(FallbackProvider(big cloud, small cloud), local Ollama)."""
 
     def __init__(self, primary: AIProvider, fallback: AIProvider) -> None:
         self.primary = primary
@@ -180,7 +194,7 @@ class FallbackProvider(AIProvider):
         except AIProviderError as exc:
             if started:
                 raise
-            logger.info("Cloud model failed (%s); using the local model", exc)
+            logger.info("%s failed (%s); using %s", self.primary.model, exc, self.fallback.model)
         self.last_used = self.fallback
         async for chunk in self.fallback.stream_chat(messages):
             yield chunk
@@ -193,9 +207,15 @@ class FallbackProvider(AIProvider):
             self.last_used = self.primary
             return result
         except AIProviderError as exc:
-            logger.info("Cloud JSON call failed (%s); using the local model", exc)
+            logger.info("%s JSON call failed (%s); using %s", self.primary.model, exc, self.fallback.model)
         self.last_used = self.fallback
         return await self.fallback.complete_json(messages, schema)
+
+    @property
+    def answered_by(self) -> AIProvider:
+        """The provider that actually answered the last call (follows nested chains)."""
+        used = self.last_used
+        return used.answered_by if isinstance(used, FallbackProvider) else used
 
     @property
     def smart(self) -> bool:

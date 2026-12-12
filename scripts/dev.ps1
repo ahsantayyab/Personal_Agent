@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Run AURA AI in development mode.
+    Run Alexa SNA in development mode.
 
 .DESCRIPTION
     Opens the FastAPI backend (auto-reload, port 8000) in a separate PowerShell window,
@@ -30,7 +30,7 @@ $backendCommand = '.\.venv\Scripts\python.exe -m uvicorn app.main:create_app --f
 Write-Host "Starting backend in a new window (http://127.0.0.1:8000) ..." -ForegroundColor Cyan
 Start-Process powershell -WorkingDirectory $Backend -ArgumentList @(
     "-NoExit", "-NoProfile", "-Command",
-    "`$Host.UI.RawUI.WindowTitle = 'AURA backend'; $backendCommand"
+    "`$Host.UI.RawUI.WindowTitle = 'Alexa backend'; $backendCommand"
 )
 
 Write-Host "Starting frontend (http://localhost:5173) ..." -ForegroundColor Cyan

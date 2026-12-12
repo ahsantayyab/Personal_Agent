@@ -7,9 +7,10 @@ def test_migrations_run_on_startup(client: TestClient) -> None:
 
     assert "alembic_version" in inspect(engine).get_table_names()
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
     assert {
-        "conversations", "messages", "tasks", "reminders", "notifications", "pending_actions"
+        "conversations", "messages", "tasks", "reminders", "notifications", "pending_actions",
+        "owner", "auth_sessions", "memories", "memories_fts", "preferences", "plans", "task_events",
     } <= set(inspect(engine).get_table_names())
 
 

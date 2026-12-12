@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import __version__
 from app.db.session import get_db
 
-logger = logging.getLogger("aura.health")
+logger = logging.getLogger("alexa.health")
 
 router = APIRouter(tags=["health"])
 

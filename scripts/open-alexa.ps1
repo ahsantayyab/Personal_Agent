@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Open AURA as a desktop app: its own Microsoft Edge window (no tabs, no address bar).
+    Open Alexa as a desktop app: its own Microsoft Edge window (no tabs, no address bar).
 
     Uses a separate Edge profile in data\edge-profile so that:
-      - the microphone permission is remembered for AURA only,
-      - AURA can speak without a click first (autoplay allowed for this window only),
+      - the microphone permission is remembered for Alexa only,
+      - Alexa can speak without a click first (autoplay allowed for this window only),
       - listening keeps running when the window is in the background.
 #>
 $ErrorActionPreference = "Stop"
@@ -19,7 +19,7 @@ $edge = @(
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $edge) { throw "Microsoft Edge was not found." }
 
-# Wait (up to 60 s) for the AURA server, e.g. right after login.
+# Wait (up to 60 s) for the Alexa server, e.g. right after login.
 for ($i = 0; $i -lt 30; $i++) {
     try { Invoke-WebRequest "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2 | Out-Null; break }
     catch { Start-Sleep -Seconds 2 }

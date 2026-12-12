@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    One-time (and safe to re-run) development setup for AURA AI.
+    One-time (and safe to re-run) development setup for Alexa SNA.
 
 .DESCRIPTION
     - Checks Python and Node.js are installed

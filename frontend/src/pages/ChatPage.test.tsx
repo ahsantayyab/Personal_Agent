@@ -41,14 +41,14 @@ describe("ChatPage", () => {
     });
 
     renderPage(<ChatPage aiStatus={aiReady} />);
-    await userEvent.type(screen.getByLabelText("Message AURA"), "Help me plan tomorrow{Enter}");
+    await userEvent.type(screen.getByLabelText("Message Alexa"), "Help me plan tomorrow{Enter}");
 
     expect(await screen.findByText("What time")).toBeInTheDocument();
     expect(screen.getByText("Help me plan tomorrow", { selector: ".bubble" })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByText("Help me plan tomorrow", { selector: ".chat-title" })).toBeInTheDocument(),
     );
-    expect(screen.getByLabelText("Message AURA")).toHaveValue("");
+    expect(screen.getByLabelText("Message Alexa")).toHaveValue("");
 
     const sendCall = fetchSpy.mock.calls.find(([url]) => url === "/api/chat/conversations/7/messages");
     expect(JSON.parse(sendCall![1]!.body as string)).toEqual({ content: "Help me plan tomorrow" });
@@ -78,7 +78,7 @@ describe("ChatPage", () => {
     renderPage(<ChatPage aiStatus={{ ...aiReady, available: false, error: "Ollama is not reachable" }} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent("Make sure the Ollama app is running");
-    expect(screen.getByLabelText("Message AURA")).toBeDisabled();
+    expect(screen.getByLabelText("Message Alexa")).toBeDisabled();
   });
 
   it("opens a past conversation from history", async () => {

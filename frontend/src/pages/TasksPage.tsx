@@ -41,7 +41,7 @@ export function TasksPage() {
         <h2 className="section-title">Add a task</h2>
         <TaskForm />
         <p className="muted small">
-          Or just tell AURA in chat: “Kal 5 baje Ali ko call karni hai”.
+          Or just tell Alexa in chat: “Kal 5 baje Ali ko call karni hai”.
         </p>
       </section>
 

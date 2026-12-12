@@ -6,7 +6,7 @@ from app.assistant.intents import detect_intent, fallback_youtube_query
 @pytest.mark.parametrize(
     ("text", "kind"),
     [
-        ("Hi AURA, how are you?", "chat"),
+        ("Hi Alexa, how are you?", "chat"),
         ("Give me a tip for staying focused", "chat"),
         ("kal 10 baje research paper karna hai", "create_task"),
         ("Remind me to call Ali tomorrow at 5pm", "create_task"),

@@ -1,3 +1,4 @@
+import { AuthGate } from "./components/AuthGate";
 import { NavBar } from "./components/NavBar";
 import { NotificationToasts } from "./components/NotificationToasts";
 import { StatusBadge } from "./components/StatusBadge";
@@ -8,7 +9,7 @@ import { useHealth } from "./hooks/useHealth";
 import { VoiceProvider } from "./hooks/voice";
 import { CalendarPage } from "./pages/CalendarPage";
 import { ChatPage } from "./pages/ChatPage";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { MemoryPage } from "./pages/MemoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { ROUTE_IDS, ROUTES } from "./routes";
@@ -18,6 +19,14 @@ const openChat = () => {
 };
 
 export default function App() {
+  return (
+    <AuthGate>
+      <AlexaApp />
+    </AuthGate>
+  );
+}
+
+function AlexaApp() {
   const routeId = useHashRoute(ROUTE_IDS, "chat");
   const healthInfo = useHealth();
   const ai = useAiStatus();
@@ -46,7 +55,7 @@ export default function App() {
             {routeId === "settings" && (
               <SettingsPage {...healthInfo} aiStatus={ai.status} refreshAi={ai.refresh} />
             )}
-            {routeId === "memory" && <PlaceholderPage route={route} />}
+            {routeId === "memory" && <MemoryPage />}
           </div>
         </main>
 

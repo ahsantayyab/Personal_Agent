@@ -3,9 +3,9 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "aura-ai"
+name = "alexa-ai"
 version = "0.1.0"
-description = "AURA AI - a local-first, privacy-conscious personal AI assistant"
+description = "Alexa SNA - a local-first, privacy-conscious personal AI assistant"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

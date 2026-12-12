@@ -1,11 +1,68 @@
 import { useMemo, useState } from "react";
+import type { Action } from "../api/actions";
+import { proposePlan } from "../api/planning";
+import { ActionCard } from "../components/ActionCard";
 import { Icon } from "../components/Icon";
+import { Markdown } from "../components/Markdown";
 import { TaskForm } from "../components/TaskForm";
 import { TaskRow } from "../components/TaskRow";
 import { useTasks } from "../hooks/useTasks";
 import { addDays, sameDay, startOfDay } from "../lib/time";
 
-/** AURA's own calendar: a week strip and the agenda for the selected day. */
+const dateKey = (day: Date) =>
+  `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+
+/** "Plan this day": Alexa proposes times for the day's tasks and anytime tasks; nothing changes until "Haan". */
+function PlanDay({ day }: { day: Date }) {
+  const [proposal, setProposal] = useState<{ action: Action | null; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const past = startOfDay(day) < startOfDay(new Date());
+
+  async function plan() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await proposePlan(dateKey(day));
+      setProposal({ action: result.action, text: result.text });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not make a plan");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (past) return null;
+  return (
+    <div className="plan-day">
+      {!proposal && (
+        <button type="button" className="button" disabled={busy} onClick={() => void plan()}>
+          {busy ? "Planning…" : "✨ Plan this day"}
+        </button>
+      )}
+      {error && <p className="action-error">{error}</p>}
+      {proposal && !proposal.action && (
+        <p className="muted">No tasks to plan yet. Add tasks (with or without a time) first.</p>
+      )}
+      {proposal?.action && (
+        <>
+          <Markdown text={proposal.text} />
+          <ActionCard
+            action={proposal.action}
+            onChange={(action) => setProposal((p) => (p ? { ...p, action } : p))}
+          />
+          {proposal.action.status !== "awaiting" && (
+            <button type="button" className="button" onClick={() => setProposal(null)}>
+              Plan again
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Alexa's own calendar: a week strip and the agenda for the selected day. */
 export function CalendarPage() {
   const [weekStart, setWeekStart] = useState(() => startOfDay(new Date()));
   const [selected, setSelected] = useState(() => startOfDay(new Date()));
@@ -71,9 +128,10 @@ export function CalendarPage() {
             ? "Today"
             : selected.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}
         </h2>
+        <PlanDay key={selected.toISOString()} day={selected} />
         {error && <p className="action-error">{error}</p>}
         {!loading && dayTasks.length === 0 && (
-          <p className="muted">Nothing planned. Add a task below or tell AURA in chat.</p>
+          <p className="muted">Nothing planned. Add a task below or tell Alexa in chat.</p>
         )}
         <ul className="task-list">
           {dayTasks.map((task) => (

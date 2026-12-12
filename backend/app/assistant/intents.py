@@ -1,4 +1,4 @@
-"""Decide whether a chat message asks AURA to *do* something.
+"""Decide whether a chat message asks Alexa to *do* something.
 
 Deterministic keyword rules (English + Roman Urdu), not the LLM: predictable,
 instant and testable. Anything not matched is ordinary conversation.
@@ -17,6 +17,13 @@ IntentKind = Literal[
     "play_result",     # "teesra wala chala do": play result N from the last list
     "media",           # volume / pause / next
     "open_website",
+    "web_search",      # look something up and answer from it
+    "google_search",   # open a Google search in the browser
+    "remember",        # "yaad rakhna ke ..." → save a memory (asks first)
+    "forget",          # "bhool jao ..." → delete a memory (asks first)
+    "list_memories",   # "mere baare mein kya yaad hai?"
+    "plan_day",        # "kal ka plan banao"
+    "reschedule_task", # "gym ko 7 baje kar do" (cloud model only)
     "confirm",         # "haan kar do": approve the waiting card
     "deny",            # "nahi": cancel the waiting card
 ]
@@ -59,7 +66,21 @@ CREATE_TASK_RE = re.compile(
 WANTS_ADD_RE = re.compile(
     r"\b(?:add|remind|reminder|set|yaad\s+(?:dila|karwa|krwa)\w*)\b", re.IGNORECASE
 )
-TOMORROW_RE =re.compile(r"\b(?:tomorrow|kal)\b", re.IGNORECASE)
+RESCHEDULE_RE = re.compile(
+    r"\b(?:reschedule|shift|postpone)\b"
+    r"|\b(?:wala|wali|wale)\s+(?:kaam|task)\b.*\b(?:kar|kr)\s*(?:do|dein|dena|dijiye)\b"
+    r"|\b(?:time|waqt)\s+(?:badal|change)",
+    re.IGNORECASE,
+)
+_RESCHEDULE_TITLE = re.compile(r"^(.*?)\s+(?:wala|wali|wale|ko|ka\s+time|ki\s+time)\b", re.IGNORECASE)
+
+
+def reschedule_title(text: str) -> str:
+    match = _RESCHEDULE_TITLE.search(text.strip())
+    return match.group(1).strip(" ,.!?") if match else ""
+
+
+TOMORROW_RE = re.compile(r"\b(?:tomorrow|kal)\b", re.IGNORECASE)
 TODAY_RE = re.compile(r"\b(?:today|aaj|aj)\b", re.IGNORECASE)
 
 
@@ -93,6 +114,56 @@ PAUSE_RE = re.compile(r"^\W*(?:(?:video|song|gaana|music)\s+)?(?:pause|ruko|roko
 NEXT_RE = re.compile(r"^\W*(?:next|agla|agli|agle)(?:\s+(?:song|gaana|video|track|wala|chalao|lagao|karo|chala\s*do))*\W*$", re.IGNORECASE)
 PREV_RE = re.compile(r"^\W*(?:previous|prev|pichla|pichli|pichle|peechay\s+wala)(?:\s+(?:song|gaana|video|track|wala|chalao|lagao|karo|chala\s*do))*\W*$", re.IGNORECASE)
 
+GOOGLE_RE = re.compile(r"\b(?:google|internet|net|web|online)\b", re.IGNORECASE)
+WEB_VERB_RE = re.compile(r"\b(?:search|dhundo|dhoondo|dhoondho|dhundho|google\s+karo|look\s+up|find)\b", re.IGNORECASE)
+_WEB_NOISE = re.compile(
+    r"\b(?:google|internet|net|web|online|pe|par|per|on|mein|me|search|karo|kro|kar\s*do|kr\s*do|dhundo|dhoondo|"
+    r"dhoondho|dhundho|look\s+up|find|please|plz|mujhe|mere\s+liye|zara|about|ke\s+baare\s+mein)\b",
+    re.IGNORECASE,
+)
+
+
+def web_query(text: str) -> str:
+    return re.sub(r"\s+", " ", _WEB_NOISE.sub(" ", text)).strip(" ,.!?-:")[:200]
+
+
+REMEMBER_RE = re.compile(
+    r"\b(?:yaad\s+(?:rakh(?:na|o|ein|en|lo|lena|naa|iye)|kar\s*lo|karlo|kar\s*lein)|remember\s+(?:that|this)|"
+    r"note\s+kar\s*(?:lo|lein|lijiye)|mat\s+bhoolna|dhyan\s+rakhna)\b",
+    re.IGNORECASE,
+)
+REMEMBER_PREFIX = re.compile(
+    r"^.*?\b(?:yaad\s+(?:rakh\w*|kar\s*lo|karlo|kar\s*lein)|remember\s+(?:that|this)|note\s+kar\s*\w*|"
+    r"mat\s+bhoolna|dhyan\s+rakhna)\b[\s:,]*(?:(?:ke|ki|that|k)\b[\s:,]*)?",
+    re.IGNORECASE,
+)
+FORGET_RE = re.compile(
+    r"\b(?:bhool\s+ja(?:o|ao|na|iye)|bhula\s+do|forget(?:\s+(?:that|about))?|memory\s+(?:se|say)\s+(?:hata|nikal|delete)\w*)\b",
+    re.IGNORECASE,
+)
+LIST_MEMORIES_RE = re.compile(
+    r"(?:kya\s+(?:yaad|pata|maloom)\s+(?:hai\s+)?(?:mere|meray)\s+(?:baare|bare))|"
+    r"(?:(?:mere|meray)\s+(?:baare|bare)\s+(?:mein|me|main)\s+(?:kya|kia)\s+(?:yaad|pata|jaanti|janti|maloom))|"
+    r"what\s+do\s+you\s+(?:remember|know)\s+about\s+me|\b(?:my|meri)\s+memories\b",
+    re.IGNORECASE,
+)
+PLAN_RE = re.compile(
+    r"\b(?:plan|schedule)\b.{0,30}\b(?:banao|bana\s*do|bnao|bna\s*do|karo|kar\s*do|make|create|build)\b|"
+    r"\bplan\s+(?:my|mera|meri)\s+(?:day|din)\b|\b(?:din|day)\s+(?:ka\s+)?plan\b",
+    re.IGNORECASE,
+)
+
+
+def memory_content(text: str) -> str:
+    """The fact to remember: after "yaad rakhna ke ..." or before "... yaad rakhna"."""
+    content = REMEMBER_PREFIX.sub("", text).strip(" ,.!?-:")
+    if not content:
+        content = REMEMBER_RE.sub(" ", text)
+        content = re.sub(r"\b(?:please|plz|mujhe|ye|yeh|baat|bhi)\b", " ", content, flags=re.IGNORECASE)
+        content = re.sub(r"\s+", " ", content).strip(" ,.!?-:")
+    return content[:1000]
+
+
 YES_RE = re.compile(
     r"^\W*(?:haan|han|ha|haa|haaan|hn|ji|jee|ji\s+haan|yes|yeah|yep|ok|okay|theek|thik|sure|done|kar\s*do|kardo|krdo|kr\s*do|"
     r"haan\s+kar\s*do|haan\s+ji|bilkul|zaroor|go\s+ahead|confirm|approve)"
@@ -116,6 +187,13 @@ class Intent:
     number: int | None = None
     command: str | None = None
     amount: int | None = None
+    content: str | None = None
+    category: str | None = None
+    sensitive: bool | None = None
+    start: str | None = None  # "HH:MM" for plan_day
+    priority: str | None = None
+    duration: int | None = None
+    task_category: str | None = None
     # Filled by the cloud model's understanding (rules leave them empty):
     title: str | None = None
     when_text: str | None = None
@@ -181,11 +259,24 @@ def detect_intent(text: str, *, has_pending: bool = False, has_results: bool = F
     if media := detect_media(text):
         return media
 
+    if LIST_MEMORIES_RE.search(text):
+        return Intent("list_memories")
+    if FORGET_RE.search(text):
+        query = FORGET_RE.sub(" ", text).strip(" ,.!?-:")
+        return Intent("forget", query=query or text)
+    if REMEMBER_RE.search(text) and (content := memory_content(text)):
+        return Intent("remember", content=content)
+    if PLAN_RE.search(text):
+        return Intent("plan_day", scope="tomorrow" if TOMORROW_RE.search(text) else "today")
+
     if YOUTUBE_RE.search(text):
         query = fallback_youtube_query(text)
         if PLAY_VERB_RE.search(text) and not YT_SEARCH_VERB_RE.search(text) and query:
             return Intent("youtube_play", query=query)
         return Intent("youtube_search", query=query)
+
+    if WEB_VERB_RE.search(text) and (query := web_query(text)):
+        return Intent("google_search" if GOOGLE_RE.search(text) else "web_search", query=query)
 
     if PLAY_VERB_RE.search(text) and MEDIA_THING_RE.search(text):
         query = fallback_youtube_query(text)
@@ -198,6 +289,9 @@ def detect_intent(text: str, *, has_pending: bool = False, has_results: bool = F
     if LIST_TASKS_RE.search(text) and not WANTS_ADD_RE.search(text):
         scope = "tomorrow" if TOMORROW_RE.search(text) else "today" if TODAY_RE.search(text) else "upcoming"
         return Intent("list_tasks", scope=scope)
+
+    if RESCHEDULE_RE.search(text) and (title := reschedule_title(text)):
+        return Intent("reschedule_task", title=title)
 
     if CREATE_TASK_RE.search(text):
         return Intent("create_task")

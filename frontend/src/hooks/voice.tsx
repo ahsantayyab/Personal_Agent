@@ -5,9 +5,10 @@ import { afterWakeWord, isMuteCommand, isUnmuteCommand } from "../lib/voiceComma
 /**
  * Hands-free voice, like a smart speaker, using the browser's Web Speech API:
  * - Always listening once switched on (restarts itself after every pause).
- * - "mute" / "chup ho jao" → stops reacting; "AURA suno" / "ab mujhe suno" / "unmute" → listens again.
- * - Pauses listening while AURA speaks, so it never hears itself.
- * - "Music mode": while a song plays, only sentences that start with "AURA …" count,
+ * - "mute" / "chup ho jao" → stops reacting; "Alexa suno" / "ab mujhe suno" / "unmute" → listens again.
+ * - Keeps listening while Alexa speaks: talking over her stops her (her own echo is ignored).
+ * - Speaks streamed replies sentence by sentence, so she starts talking right away.
+ * - "Music mode": while a song plays, only sentences that start with "Alexa …" count,
  *   so song lyrics are not mistaken for commands.
  * - Speaks with the most natural voice available (Microsoft "Natural" voices in Edge).
  *
@@ -25,11 +26,13 @@ export interface VoiceSettings {
   pitch: number;
   /** Hands-free listening switched on (remembered across restarts). */
   handsFree: boolean;
+  /** Keep listening while Alexa speaks, so you can interrupt her. */
+  bargeIn: boolean;
 }
 
 export type VoiceMode = "off" | "listening" | "muted" | "speaking";
 
-const STORAGE_KEY = "aura.voice";
+const STORAGE_KEY = "alexa.voice";
 const DEFAULTS: VoiceSettings = {
   speakReplies: false,
   lang: "en-IN",
@@ -37,6 +40,7 @@ const DEFAULTS: VoiceSettings = {
   rate: 1,
   pitch: 1,
   handsFree: false,
+  bargeIn: true,
 };
 
 export const VOICE_LANGUAGES = [
@@ -123,6 +127,28 @@ export function pickVoice(
 
 type UtteranceHandler = (text: string) => void;
 
+export interface SpeechStream {
+  push: (text: string) => void;
+  end: () => Promise<void>;
+}
+
+/** A sentence is complete at . ! ? (also Urdu ۔ ؟) followed by a space, or at a line break. */
+const SENTENCE_END = /[.!?۔؟]+["”')\]]*\s+|\n+/;
+
+const normalizeWords = (text: string) =>
+  text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+
+export const wordCount = (text: string) => normalizeWords(text).length;
+
+/** True when what the mic heard is (mostly) Alexa's own voice coming back through the speakers. */
+export function isEcho(heard: string, spoken: string): boolean {
+  const words = normalizeWords(heard);
+  if (!words.length || !spoken) return false;
+  const said = new Set(normalizeWords(spoken));
+  const matches = words.filter((w) => said.has(w)).length;
+  return matches / words.length >= 0.5;
+}
+
 interface VoiceContextValue {
   settings: VoiceSettings;
   updateSettings: (patch: Partial<VoiceSettings>) => void;
@@ -139,6 +165,7 @@ interface VoiceContextValue {
   unmute: () => void;
   setMusicMode: (on: boolean) => void;
   speak: (text: string) => Promise<void>;
+  beginSpeech: () => SpeechStream;
   stopSpeaking: () => void;
   /** The chat page registers here to receive what the user said. */
   setUtteranceHandler: (handler: UtteranceHandler | null) => void;
@@ -148,7 +175,7 @@ const VoiceContext = createContext<VoiceContextValue | null>(null);
 
 const FATAL_ERRORS: Record<string, string> = {
   "not-allowed": "Microphone permission was denied. Allow it in the address bar, then switch listening on again.",
-  "service-not-allowed": "This browser doesn't allow speech recognition here. Use the AURA desktop window (Edge).",
+  "service-not-allowed": "This browser doesn't allow speech recognition here. Use the Alexa desktop window (Edge).",
   "audio-capture": "No microphone was found.",
   "language-not-supported": "This language isn't supported by the browser's speech recognition.",
 };
@@ -198,8 +225,9 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
 
   useEffect(() => {
     if (!canSpeak) return;
+    const synth = window.speechSynthesis;
     const load = () => {
-      const list = window.speechSynthesis.getVoices();
+      const list = synth.getVoices();
       // Natural voices first, then by language.
       setVoices(
         [...list].sort(
@@ -208,8 +236,8 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       );
     };
     load();
-    window.speechSynthesis.addEventListener?.("voiceschanged", load);
-    return () => window.speechSynthesis.removeEventListener?.("voiceschanged", load);
+    synth.addEventListener?.("voiceschanged", load);
+    return () => synth.removeEventListener?.("voiceschanged", load);
   }, [canSpeak]);
 
   const updateSettings = useCallback(
@@ -257,11 +285,11 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       if (isMuteCommand(text)) {
         mutedRef.current = true;
         setMuted(true);
-        void speakRef.current("Theek hai. Jab zaroorat ho, boliye AURA suno.");
+        void speakRef.current("Theek hai. Jab zaroorat ho, boliye Alexa suno.");
         return;
       }
       if (musicRef.current) {
-        // Music mode: only "AURA ..." counts, so lyrics aren't taken as commands.
+        // Music mode: only "Alexa ..." counts, so lyrics aren't taken as commands.
         const command = afterWakeWord(text);
         if (command === null) return;
         if (!command || isUnmuteCommand(text)) {
@@ -272,7 +300,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
         }
         text = command;
       } else {
-        if (isUnmuteCommand(text)) return; // "AURA suno" while already listening
+        if (isUnmuteCommand(text)) return; // "Alexa suno" while already listening
         const command = afterWakeWord(text);
         if (command === "") {
           void speakRef.current("Ji?");
@@ -285,22 +313,45 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     [deliver],
   );
 
+  // Text Alexa is currently saying: what the mic hears that matches it is her own echo.
+  const spokenTextRef = useRef("");
+  const interruptRef = useRef<() => void>(() => {});
+
   const startRecognition = useCallback(() => {
-    if (!Recognition || !wantRef.current || speakingRef.current || recognitionRef.current) return;
+    if (!Recognition || !wantRef.current || recognitionRef.current) return;
+    if (speakingRef.current && !settingsRef.current.bargeIn) return;
     const recognition = new Recognition();
     recognition.lang = settingsRef.current.lang;
     recognition.continuous = true;
     recognition.interimResults = true;
+
+    const take = (transcript: string) => {
+      if (speakingRef.current) {
+        if (isEcho(transcript, spokenTextRef.current)) return;
+        interruptRef.current(); // the user talked over Alexa
+      }
+      handleFinal(transcript);
+    };
 
     recognition.onresult = (event) => {
       backoffRef.current = 250;
       let pending = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) handleFinal(transcript);
+        if (event.results[i].isFinal) take(transcript);
         else pending += transcript;
       }
-      setInterim(mutedRef.current ? "" : pending.trim());
+      pending = pending.trim();
+      if (speakingRef.current) {
+        // Barge-in: stop talking as soon as the user clearly starts speaking.
+        if (pending && wordCount(pending) >= 2 && !isEcho(pending, spokenTextRef.current)) {
+          interruptRef.current();
+        } else {
+          setInterim("");
+          return;
+        }
+      }
+      setInterim(mutedRef.current ? "" : pending);
     };
     recognition.onerror = (event) => {
       if (FATAL_ERRORS[event.error]) {
@@ -316,7 +367,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     recognition.onend = () => {
       recognitionRef.current = null;
       setInterim("");
-      if (wantRef.current && !speakingRef.current) {
+      if (wantRef.current && (!speakingRef.current || settingsRef.current.bargeIn)) {
         restartTimer.current = window.setTimeout(startRecognition, backoffRef.current);
       }
     };
@@ -338,52 +389,102 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     speakTokenRef.current += 1;
     window.speechSynthesis.cancel();
     speakingRef.current = false;
+    spokenTextRef.current = "";
     setSpeaking(false);
     if (wantRef.current) startRecognition();
   }, [canSpeak, startRecognition]);
+  interruptRef.current = stopSpeaking;
+
+  /**
+   * Start speaking text that is still arriving (a streamed reply): each finished sentence
+   * is spoken right away. Call `end()` when the text is complete.
+   */
+  const beginSpeech = useCallback((): SpeechStream => {
+    if (!canSpeak) return { push: () => {}, end: () => Promise.resolve() };
+
+    const token = ++speakTokenRef.current;
+    window.speechSynthesis.cancel();
+    speakingRef.current = true;
+    spokenTextRef.current = "";
+    setSpeaking(true);
+    if (!settingsRef.current.bargeIn) stopRecognition(); // without barge-in, don't hear herself
+
+    const { lang, voiceName, rate, pitch } = settingsRef.current;
+    const voice = pickVoice(voicesRef.current, lang, voiceName);
+    let buffer = "";
+    let queued = 0;
+    let ended = false;
+    let safety: number | undefined;
+    let resolveDone: () => void = () => {};
+    const done = new Promise<void>((resolve) => (resolveDone = resolve));
+
+    const finish = () => {
+      window.clearTimeout(safety);
+      if (token === speakTokenRef.current) {
+        speakingRef.current = false;
+        spokenTextRef.current = "";
+        setSpeaking(false);
+        if (wantRef.current && !recognitionRef.current) {
+          restartTimer.current = window.setTimeout(startRecognition, 300);
+        }
+      }
+      resolveDone();
+    };
+
+    const say = (piece: string) => {
+      const clean = textForSpeech(piece);
+      if (!clean || token !== speakTokenRef.current) return;
+      for (const chunk of speechChunks(clean)) {
+        spokenTextRef.current += " " + chunk;
+        queued += 1;
+        const utterance = new SpeechSynthesisUtterance(chunk);
+        utterance.lang = voice?.lang ?? lang;
+        if (voice) utterance.voice = voice;
+        utterance.rate = rate;
+        utterance.pitch = pitch;
+        utterance.onend = utterance.onerror = () => {
+          queued -= 1;
+          if (ended && queued === 0) finish();
+        };
+        window.speechSynthesis.speak(utterance);
+      }
+      // Some browsers never fire `end`; don't stay "speaking" forever.
+      window.clearTimeout(safety);
+      safety = window.setTimeout(finish, spokenTextRef.current.length * 90 + 5000);
+    };
+
+    return {
+      push(text: string) {
+        if (token !== speakTokenRef.current) return;
+        buffer += text;
+        let match: RegExpExecArray | null;
+        while ((match = SENTENCE_END.exec(buffer))) {
+          const cut = match.index + match[0].length;
+          say(buffer.slice(0, cut));
+          buffer = buffer.slice(cut);
+        }
+      },
+      end() {
+        if (token !== speakTokenRef.current) {
+          resolveDone();
+          return done;
+        }
+        say(buffer);
+        buffer = "";
+        ended = true;
+        if (queued === 0) finish();
+        return done;
+      },
+    };
+  }, [canSpeak, startRecognition, stopRecognition]);
 
   const speak = useCallback(
     (text: string): Promise<void> => {
-      if (!canSpeak) return Promise.resolve();
-      const clean = textForSpeech(text);
-      if (!clean) return Promise.resolve();
-
-      const token = ++speakTokenRef.current;
-      window.speechSynthesis.cancel();
-      speakingRef.current = true;
-      setSpeaking(true);
-      stopRecognition(); // don't let AURA hear itself
-
-      const { lang, voiceName, rate, pitch } = settingsRef.current;
-      const voice = pickVoice(voicesRef.current, lang, voiceName);
-      const chunks = speechChunks(clean);
-
-      return new Promise<void>((resolve) => {
-        const finish = () => {
-          window.clearTimeout(safety);
-          if (token !== speakTokenRef.current) return resolve(); // a newer speech took over
-          speakingRef.current = false;
-          setSpeaking(false);
-          if (wantRef.current) restartTimer.current = window.setTimeout(startRecognition, 300);
-          resolve();
-        };
-        // Some browsers never fire `end`; don't stay deaf forever.
-        const safety = window.setTimeout(finish, clean.length * 90 + 4000);
-        chunks.forEach((chunk, index) => {
-          const utterance = new SpeechSynthesisUtterance(chunk);
-          utterance.lang = voice?.lang ?? lang;
-          if (voice) utterance.voice = voice;
-          utterance.rate = rate;
-          utterance.pitch = pitch;
-          if (index === chunks.length - 1) {
-            utterance.onend = finish;
-            utterance.onerror = finish;
-          }
-          window.speechSynthesis.speak(utterance);
-        });
-      });
+      const stream = beginSpeech();
+      stream.push(text);
+      return stream.end();
     },
-    [canSpeak, startRecognition, stopRecognition],
+    [beginSpeech],
   );
   speakRef.current = speak;
 
@@ -453,11 +554,11 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
   const value = useMemo(
     () => ({
       settings, updateSettings, canListen, canSpeak, voices, mode, musicMode, interim, error,
-      startHandsFree, stopHandsFree, mute, unmute, setMusicMode, speak, stopSpeaking, setUtteranceHandler,
+      startHandsFree, stopHandsFree, mute, unmute, setMusicMode, speak, beginSpeech, stopSpeaking, setUtteranceHandler,
     }),
     [
       settings, updateSettings, canListen, canSpeak, voices, mode, musicMode, interim, error,
-      startHandsFree, stopHandsFree, mute, unmute, setMusicMode, speak, stopSpeaking, setUtteranceHandler,
+      startHandsFree, stopHandsFree, mute, unmute, setMusicMode, speak, beginSpeech, stopSpeaking, setUtteranceHandler,
     ],
   );
 

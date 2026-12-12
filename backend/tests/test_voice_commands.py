@@ -7,12 +7,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai.cloud import FallbackProvider
 from app.ai.fake import FakeProvider
 from app.ai.provider import AIUnavailableError
 from app.assistant.understand import intent_from_json
-from app.main import create_app
-from app.core.security import CLIENT_HEADER
 from tests.conftest import FAKE_VIDEOS, parse_sse
 
 
@@ -105,20 +102,6 @@ def test_haan_without_a_card_is_just_chat(client: TestClient, fake_provider: Fak
 
 # ---------- cloud understanding ----------
 
-@pytest.fixture
-def cloud_client(settings, browser, notifier, youtube, media_keys):
-    cloud = FakeProvider()
-    cloud.model = "big-cloud-model"
-    local = FakeProvider()
-    provider = FallbackProvider(cloud, local)
-    app = create_app(
-        settings, ai_provider=provider, open_url=browser, notifier=notifier,
-        youtube_search=youtube, media_key=media_keys,
-    )
-    with TestClient(app, headers={CLIENT_HEADER: "test"}) as test_client:
-        yield test_client, cloud, local
-
-
 def test_cloud_model_understands_free_form_request(cloud_client, browser) -> None:
     client, cloud, _ = cloud_client
     cloud.json_reply = {"intent": "youtube_play", "query": "Coke Studio Pasoori"}
@@ -171,3 +154,51 @@ def test_model_time_in_the_past_is_ignored(cloud_client) -> None:
     cloud.json_reply = {"intent": "create_task", "title": "Old thing", "when": "2001-01-01T10:00"}
     action = Chat(client).say("old thing karna hai")["action"]
     assert action["payload"]["scheduled_at"] is None
+
+
+# ---------- web lookups ----------
+
+def test_cloud_web_search_answers_from_facts(cloud_client, browser) -> None:
+    client, cloud, _ = cloud_client
+    cloud.json_reply = {"intent": "web_search", "query": "Muhammad Ali Jinnah"}
+    cloud.reply = "Quaid-e-Azam 25 December 1876 ko paida hue."
+    message = Chat(client).say("quaid e azam kab paida hue the")
+    assert message["content"].startswith("Quaid-e-Azam 25 December 1876")
+    assert "Wikipedia" in message["content"]
+    facts_prompt = cloud.calls[-1][0].content
+    assert "born on 25 December 1876" in facts_prompt
+    assert browser.opened == []
+
+
+def test_nothing_found_opens_google(client: TestClient, browser, web) -> None:
+    web.results = []
+    message = Chat(client).say("search karo best biryani recipe")
+    assert web.queries == ["best biryani recipe"]
+    assert browser.opened == ["https://www.google.com/search?q=best+biryani+recipe"]
+    assert "Google" in message["content"]
+
+
+def test_cloud_answers_from_knowledge_when_web_has_nothing(cloud_client, browser, web) -> None:
+    client, cloud, _ = cloud_client
+    web.results = []
+    cloud.json_reply = {"intent": "web_search", "query": "Quaid-e-Azam birth date"}
+    cloud.reply = "Quaid-e-Azam 25 December 1876 ko paida hue the."
+    message = Chat(client).say("quaid e azam kab paida hue the")
+    assert message["content"] == "Quaid-e-Azam 25 December 1876 ko paida hue the."
+    assert browser.opened == []  # no Google tab needed
+
+
+def test_cloud_unsure_opens_google(cloud_client, browser, web) -> None:
+    client, cloud, _ = cloud_client
+    web.results = []
+    cloud.json_reply = {"intent": "web_search", "query": "petrol price today"}
+    cloud.reply = "UNKNOWN"
+    message = Chat(client).say("aaj petrol ki qeemat kya hai")
+    assert browser.opened == ["https://www.google.com/search?q=petrol+price+today"]
+    assert "Google" in message["content"]
+
+
+def test_google_search_opens_browser_directly(client: TestClient, browser, web) -> None:
+    Chat(client).say("google pe lahore weather search karo")
+    assert web.queries == []
+    assert browser.opened == ["https://www.google.com/search?q=lahore+weather"]

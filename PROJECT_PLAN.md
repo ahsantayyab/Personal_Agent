@@ -1,13 +1,13 @@
-# AURA AI — Project Plan
+# Alexa SNA — Project Plan
 
-> Status: **Approved** (2026-12-12). Milestone 1 foundation implemented.
+> Status: **Approved** (2026-12-12). Milestones 1–5 implemented (see [TASKS.md](TASKS.md)); the project is now called **Alexa SNA** ("Alexa").
 > Last updated: 2026-12-12
 
 ---
 
 ## 1. Project Overview
 
-AURA AI is an open-source, privacy-first personal AI assistant that runs on the user's own hardware. It holds natural conversations, remembers useful personal context, manages tasks, plans the user's day, sends reminders and follows up on progress. Users can reach it from a phone (PWA) or a computer.
+Alexa SNA is an open-source, privacy-first personal AI assistant that runs on the user's own hardware. It holds natural conversations, remembers useful personal context, manages tasks, plans the user's day, sends reminders and follows up on progress. Users can reach it from a phone (PWA) or a computer.
 
 **Design goals**
 
@@ -49,7 +49,7 @@ The core rule is: **the LLM proposes, code validates, the user confirms, and the
 | Git | 2.53.0, global user configured | ✅ |
 | VS Code | Installed | ✅ |
 | winget | Present | ✅ |
-| Ollama | Not installed | ⏳ Needed in Milestone 2 |
+| Ollama | Installed (qwen3:1.7b) | ✅ Milestone 2 |
 | Tailscale | Not installed | ⏳ Needed in Milestone 6 |
 | ffmpeg | Not installed | ⏳ Possibly needed in Milestone 7 (voice) |
 | Docker | Not installed | ✅ Not needed: we deliberately avoid it to save RAM |
@@ -92,7 +92,7 @@ The core rule is: **the LLM proposes, code validates, the user confirms, and the
  │  └───────┼────────────┼──────────────┼──────────────────┼──────┘ │
  │          │            ▼              ▼                  │        │
  │          │     ┌───────────────────────────┐            │        │
- │          │     │ SQLite (data/aura.db)     │            │        │
+ │          │     │ SQLite (data/alexa.db)     │            │        │
  │          │     │ source of truth           │            │        │
  │          │     └───────────────────────────┘            │        │
  │          ▼                                              ▼        │
@@ -165,7 +165,7 @@ The core rule is: **the LLM proposes, code validates, the user confirms, and the
 
 **Reasons:**
 1. **RAM:** the Next.js dev server typically uses 500 MB to over 1 GB. The Vite dev server uses roughly 100–200 MB. With ~1 GB free, this matters, because the model needs that memory.
-2. **No SSR needed:** AURA is a private, logged-in app with a Python backend. Next.js's main strengths (SSR, SEO, server components, API routes) would go unused or would duplicate FastAPI.
+2. **No SSR needed:** Alexa is a private, logged-in app with a Python backend. Next.js's main strengths (SSR, SEO, server components, API routes) would go unused or would duplicate FastAPI.
 3. **Single process in production:** `npm run build` produces static files that FastAPI serves. Production needs no Node.js process, which means less RAM, one port, and no CORS.
 4. **PWA:** `vite-plugin-pwa` is mature and simple.
 
@@ -243,7 +243,7 @@ Personal Agent/
 │   ├── configuration.md
 │   └── decisions/             # Short ADRs for major choices
 │
-└── data/                      # GIT-IGNORED: aura.db, logs, backups
+└── data/                      # GIT-IGNORED: alexa.db, logs, backups
 ```
 
 ---
@@ -362,7 +362,7 @@ We will build and test Web Push on your iPhone in Milestone 6 before relying on 
 | Secrets | Only in `.env` (git-ignored). `.env.example` contains placeholders. VAPID keys and the session secret are generated locally by a setup script. |
 | Input validation | Pydantic schemas on every endpoint. Length limits on messages. LLM output treated as untrusted and validated. |
 | Prompt injection | Memory and task content is passed to the model as data. The model cannot execute actions directly; services validate and the user confirms. |
-| Personal data | Stored locally in `data/aura.db`. A sensitive-memory confirmation flow. Users can view, export and delete their data. Logs never contain message bodies or secrets by default. |
+| Personal data | Stored locally in `data/alexa.db`. A sensitive-memory confirmation flow. Users can view, export and delete their data. Logs never contain message bodies or secrets by default. |
 | Data durability | SQLite WAL mode, Alembic migrations (no destructive schema changes), and a simple scheduled backup of `data/` (planned in M5). |
 | Dependencies | Minimal, pinned versions, and a periodic `pip-audit` / `npm audit`. |
 | Repository | `.gitignore` for `.env`, `data/`, venvs and builds. A secret scan before publishing (M8). |

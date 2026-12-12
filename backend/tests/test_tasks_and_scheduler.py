@@ -17,6 +17,10 @@ def create(client: TestClient, **body) -> dict:
     return response.json()
 
 
+def no_quiet_hours(client: TestClient) -> None:
+    assert client.patch("/api/preferences", json={"quiet_enabled": False}).status_code == 200
+
+
 def run_scheduler(client: TestClient, now: datetime) -> list:
     with client.app.state.session_factory() as db:
         return process_due_reminders(db, client.app.state.settings, client.app.state.notifier, now)
@@ -43,6 +47,7 @@ def test_list_filters_by_date_range_in_any_timezone(client: TestClient) -> None:
 
 
 def test_reminder_flow_start_then_follow_up(client: TestClient) -> None:
+    no_quiet_hours(client)  # the test uses the real clock
     start = datetime.now(UTC) + timedelta(minutes=5)
     task = create(client, title="Deep learning study", scheduled_at=iso(start), duration_minutes=60)
 
@@ -63,6 +68,7 @@ def test_reminder_flow_start_then_follow_up(client: TestClient) -> None:
 
 
 def test_completing_task_cancels_reminders_and_clears_notifications(client: TestClient) -> None:
+    no_quiet_hours(client)  # the test uses the real clock
     start = datetime.now(UTC) + timedelta(minutes=5)
     task = create(client, title="Gym", scheduled_at=iso(start))
     run_scheduler(client, start + timedelta(seconds=1))  # sends reminder, schedules follow-up

@@ -1,6 +1,6 @@
 """Application settings, loaded from environment variables and the project `.env` file.
 
-All variables use the ``AURA_`` prefix (e.g. ``AURA_PORT=8000``). See `.env.example`.
+All variables use the ``ALEXA_`` prefix (e.g. ``ALEXA_PORT=8000``). See `.env.example`.
 """
 
 from functools import lru_cache
@@ -19,26 +19,26 @@ DATA_DIR = PROJECT_ROOT / "data"
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="AURA_",
+        env_prefix="ALEXA_",
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    app_name: str = "AURA AI"
+    app_name: str = "Alexa SNA"
     environment: Literal["development", "production", "test"] = "development"
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    database_url: str = f"sqlite:///{(DATA_DIR / 'aura.db').as_posix()}"
+    database_url: str = f"sqlite:///{(DATA_DIR / 'alexa.db').as_posix()}"
     auto_migrate: bool = True
 
     timezone: str = "Asia/Karachi"
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
 
     # --- AI provider ---
-    # auto = cloud model when AURA_CLOUD_API_KEY is set (falls back to Ollama), else Ollama only.
+    # auto = cloud model when ALEXA_CLOUD_API_KEY is set (falls back to Ollama), else Ollama only.
     ai_provider: Literal["auto", "ollama", "cloud"] = "auto"
     ai_model: str = "qwen3:1.7b"
     ollama_base_url: str = "http://127.0.0.1:11434"
@@ -53,9 +53,19 @@ class Settings(BaseSettings):
     cloud_api_key: SecretStr | None = None
     cloud_base_url: str = "https://api.groq.com/openai/v1"
     cloud_model: str = "openai/gpt-oss-120b"
+    cloud_backup_model: str | None = "openai/gpt-oss-20b"  # used while the main model is rate-limited
     cloud_timeout_seconds: float = Field(default=60, gt=0)
 
+    # --- Backups (daily copy of the database) ---
+    backup_enabled: bool = True
+    backup_dir: Path = PROJECT_ROOT / "data" / "backups"
+    backup_keep: int = Field(default=7, ge=1, le=90)
+
     # --- Security ---
+    # Single-owner login. Only switch off for automated tests.
+    auth_enabled: bool = True
+    # True once Alexa is served over HTTPS (Tailscale); cookies then never travel unencrypted.
+    session_cookie_secure: bool = False
     # Host names the API answers to (blocks DNS-rebinding attacks from websites).
     allowed_hosts: list[str] = ["127.0.0.1", "localhost"]
 

@@ -7,7 +7,7 @@ from alembic.config import Config
 
 from app.core.config import BACKEND_DIR
 
-logger = logging.getLogger("aura.db")
+logger = logging.getLogger("alexa.db")
 
 
 def build_alembic_config(database_url: str) -> Config:

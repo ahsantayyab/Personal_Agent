@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Protocol
 
-logger = logging.getLogger("aura.notify")
+logger = logging.getLogger("alexa.notify")
 
 # PowerShell's own app id: lets an unpackaged app show toasts without registration.
 _APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
@@ -25,7 +25,7 @@ $data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')
 $title = [Security.SecurityElement]::Escape($data.title)
 $body = [Security.SecurityElement]::Escape($data.body)
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>AURA: $title</text><text>$body</text></binding></visual><audio src='ms-winsoundevent:Notification.Reminder'/></toast>")
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>Alexa: $title</text><text>$body</text></binding></visual><audio src='ms-winsoundevent:Notification.Reminder'/></toast>")
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)
 """

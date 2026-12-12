@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listUnreadNotifications,
   markNotificationRead,
-  type AuraNotification,
+  type AlexaNotification,
 } from "../api/notifications";
 import { announceTasksChanged, completeTask, skipTask, snoozeTask } from "../api/tasks";
 import { useVoice } from "./voice";
@@ -16,7 +16,7 @@ export type NotificationAction = "done" | "snooze" | "skip" | "dismiss";
  * (Windows toasts are sent by the backend itself, so they appear even with the app closed.)
  */
 export function useNotifications() {
-  const [items, setItems] = useState<AuraNotification[]>([]);
+  const [items, setItems] = useState<AlexaNotification[]>([]);
   const seen = useRef<Set<number> | null>(null);
   const voice = useVoice();
   const speakRef = useRef(voice.speak);
@@ -26,7 +26,7 @@ export function useNotifications() {
   speakEnabled.current = voice.settings.speakReplies || voice.mode !== "off";
 
   const refresh = useCallback(async () => {
-    let unread: AuraNotification[];
+    let unread: AlexaNotification[];
     try {
       unread = await listUnreadNotifications();
     } catch {
@@ -43,7 +43,7 @@ export function useNotifications() {
     const newest = fresh[0];
     if (speakEnabled.current) void speakRef.current(`Reminder! ${newest.title}. ${newest.body}`);
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
-      new Notification(`AURA: ${newest.title}`, { body: newest.body, tag: `aura-${newest.id}` });
+      new Notification(`Alexa: ${newest.title}`, { body: newest.body, tag: `alexa-${newest.id}` });
     }
   }, []);
 
@@ -54,7 +54,7 @@ export function useNotifications() {
   }, [refresh]);
 
   const act = useCallback(
-    async (notification: AuraNotification, action: NotificationAction) => {
+    async (notification: AlexaNotification, action: NotificationAction) => {
       setItems((list) => list.filter((n) => n.id !== notification.id));
       try {
         const taskId = notification.task_id;

@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { MessageBubble } from "../components/MessageBubble";
 import type { AiStatus } from "../api/ai";
 import { useChat } from "../hooks/useChat";
-import { useVoice } from "../hooks/voice";
+import { useVoice, type SpeechStream } from "../hooks/voice";
 
 function greeting(date = new Date()): string {
   const hour = date.getHours();
@@ -25,7 +25,7 @@ function AiBanner({ status }: { status: AiStatus | null }) {
   return (
     <div className="banner" role="alert">
       {!status.available
-        ? "AURA's AI model isn't reachable. Make sure the Ollama app is running."
+        ? "Alexa's AI model isn't reachable. Make sure the Ollama app is running."
         : `The model "${status.model}" isn't installed. Run: ollama pull ${status.model}`}
     </div>
   );
@@ -68,6 +68,21 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
     return () => setUtteranceHandler(null);
   }, [setUtteranceHandler]);
 
+  // Normal replies are spoken while they stream in, sentence by sentence (much faster).
+  const speechRef = useRef<SpeechStream | null>(null);
+  const spokenLenRef = useRef(0);
+  useEffect(() => {
+    if (!chat.streaming || !lastMessage || lastMessage.role !== "assistant") return;
+    if (lastMessage.intent !== "chat") return;
+    if (!voiceTurnRef.current && !voice.settings.speakReplies) return;
+    if (!speechRef.current) {
+      speechRef.current = voice.beginSpeech();
+      spokenLenRef.current = 0;
+    }
+    speechRef.current.push(lastMessage.content.slice(spokenLenRef.current));
+    spokenLenRef.current = lastMessage.content.length;
+  }, [chat.streaming, lastMessage, voice]);
+
   // When a reply finishes: speak it (voice turn or "always speak"), then send any queued speech.
   useEffect(() => {
     const finished = wasStreamingRef.current && !chat.streaming;
@@ -76,11 +91,17 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
     const viaVoice = voiceTurnRef.current;
     voiceTurnRef.current = false;
 
-    if (lastMessage?.role === "assistant" && lastMessage.status === "complete") {
+    if (speechRef.current) {
+      // Already being spoken while it streamed: speak the rest (or stop if it failed).
+      const stream = speechRef.current;
+      speechRef.current = null;
+      if (lastMessage?.content) stream.push(lastMessage.content.slice(spokenLenRef.current));
+      void stream.end();
+    } else if (lastMessage?.role === "assistant" && lastMessage.status === "complete") {
       const action = lastMessage.action;
       const shouldSpeak = viaVoice || voice.settings.speakReplies;
       if (action?.kind === "youtube_play" && action.status === "done") {
-        // A song is starting: only "AURA, …" counts from now on, so lyrics aren't commands.
+        // A song is starting: only "Alexa, …" counts from now on, so lyrics aren't commands.
         if (voice.mode !== "off") voice.setMusicMode(true);
       } else if (action?.kind === "media" && action.status === "done") {
         // The effect speaks for itself; talking over the music would be annoying.
@@ -133,7 +154,7 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
             <div className="chat-orb" aria-hidden="true" />
             <h2>{greeting()}</h2>
             <p>
-              I'm AURA. Tell me your tasks and I'll remember them and remind you on time.
+              I'm Alexa. Tell me your tasks and I'll remember them and remind you on time.
               {voice.canListen && voice.mode === "off" && " Tap 🎤 once and just talk — I'll keep listening."}
             </p>
             <div className="suggestions">

@@ -30,10 +30,10 @@ def test_create_and_list_conversations(client: TestClient) -> None:
 def test_send_message_streams_reply_and_saves_both_messages(
     client: TestClient, fake_provider: FakeProvider
 ) -> None:
-    fake_provider.reply = "Hello! I'm AURA, nice to meet you."
+    fake_provider.reply = "Hello! I'm Alexa, nice to meet you."
     conversation_id = create_conversation(client)
 
-    response = send(client, conversation_id, "  Hi AURA, plan my study day  ")
+    response = send(client, conversation_id, "  Hi Alexa, plan my study day  ")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -44,8 +44,8 @@ def test_send_message_streams_reply_and_saves_both_messages(
     assert "".join(d["text"] for n, d in events if n == "token") == fake_provider.reply
 
     user_event = events[0][1]
-    assert user_event["message"]["content"] == "Hi AURA, plan my study day"  # trimmed
-    assert user_event["conversation_title"] == "Hi AURA, plan my study day"
+    assert user_event["message"]["content"] == "Hi Alexa, plan my study day"  # trimmed
+    assert user_event["conversation_title"] == "Hi Alexa, plan my study day"
 
     detail = client.get(f"/api/chat/conversations/{conversation_id}").json()
     assert [(m["role"], m["status"]) for m in detail["messages"]] == [
@@ -66,7 +66,7 @@ def test_prompt_contains_system_prompt_and_history(
 
     prompt = fake_provider.calls[-1]
     assert prompt[0].role == "system"
-    assert "AURA" in prompt[0].content
+    assert "Alexa" in prompt[0].content
     assert [(m.role, m.content) for m in prompt[1:]] == [
         ("user", "My name is Ahsan"),
         ("assistant", fake_provider.reply),

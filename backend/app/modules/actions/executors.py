@@ -28,6 +28,7 @@ class ExecutionContext:
     open_url: Callable[[str], bool]
     youtube_search: Callable[[str, int], list[dict[str, Any]]] | None = None
     media_key: Callable[[str, int], None] | None = None
+    web_search: Callable[[str, int], list[dict[str, Any]]] | None = None
 
 
 def context_from_app(app: Any, db: Session) -> ExecutionContext:
@@ -39,6 +40,7 @@ def context_from_app(app: Any, db: Session) -> ExecutionContext:
         open_url=state.open_url,
         youtube_search=getattr(state, "youtube_search", None),
         media_key=getattr(state, "media_key", None),
+        web_search=getattr(state, "web_search", None),
     )
 
 
@@ -75,6 +77,8 @@ class CreateTaskPayload(BaseModel):
     scheduled_at: Annotated[datetime, AfterValidator(as_utc)] | None = None
     duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     recurrence: Literal["none", "daily", "weekly"] = "none"
+    priority: Literal["low", "normal", "high"] = "normal"
+    category: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
     # True when the user gave a day but no time (09:00 was assumed).
     time_guessed: bool = False
 
@@ -86,7 +90,8 @@ class CreateTaskExecutor(ActionExecutor):
     def summarize(self, payload: CreateTaskPayload, timezone: str) -> str:
         when = format_local(payload.scheduled_at, timezone) if payload.scheduled_at else "no time set"
         repeat = "" if payload.recurrence == "none" else f", repeats {payload.recurrence}"
-        return f"Add task “{payload.title}” — {when}{repeat}"
+        important = ", important" if payload.priority == "high" else ""
+        return f"Add task “{payload.title}” — {when}{repeat}{important}"
 
     def execute(self, ctx: ExecutionContext, payload: CreateTaskPayload) -> dict[str, Any]:
         task = task_service.create_task(
@@ -95,6 +100,9 @@ class CreateTaskExecutor(ActionExecutor):
             scheduled_at=payload.scheduled_at,
             duration_minutes=payload.duration_minutes,
             recurrence=payload.recurrence,
+            priority=payload.priority,
+            category=payload.category,
+            time_flexible=payload.time_guessed,
         )
         return {"task_id": task.id}
 
@@ -297,6 +305,186 @@ class MediaExecutor(ActionExecutor):
         return bool(result.get("sent")), "Sent to Windows."
 
 
+# ---------- web lookups (run directly) ----------
+
+class WebSearchPayload(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class WebSearchExecutor(ActionExecutor):
+    """Look something up (DuckDuckGo answers). Read-only."""
+
+    kind = "web_search"
+    payload_model = WebSearchPayload
+    auto = True
+
+    def summarize(self, payload: WebSearchPayload, timezone: str) -> str:
+        return f"Look up “{payload.query}”"
+
+    def execute(self, ctx: ExecutionContext, payload: WebSearchPayload) -> dict[str, Any]:
+        if ctx.web_search is None:
+            raise RuntimeError("Web search is not available")
+        return {"query": payload.query, "results": ctx.web_search(payload.query, 3)}
+
+    def verify(self, ctx: ExecutionContext, payload: WebSearchPayload, result: dict[str, Any]):
+        count = len(result.get("results") or [])
+        return True, f"{count} results." if count else "Nothing found."
+
+
+class GoogleSearchExecutor(ActionExecutor):
+    """Open a Google search in the browser. Harmless, so it runs directly."""
+
+    kind = "google_search"
+    payload_model = WebSearchPayload
+    auto = True
+
+    def summarize(self, payload: WebSearchPayload, timezone: str) -> str:
+        return f"Search Google for “{payload.query}”"
+
+    def execute(self, ctx: ExecutionContext, payload: WebSearchPayload) -> dict[str, Any]:
+        url = f"https://www.google.com/search?q={quote_plus(payload.query)}"
+        return {"opened": bool(ctx.open_url(url)), "url": url}
+
+    def verify(self, ctx: ExecutionContext, payload: WebSearchPayload, result: dict[str, Any]):
+        if result.get("opened"):
+            return True, "Windows confirmed the browser was launched."
+        return False, "Windows could not open the browser."
+
+
+# ---------- memory (always asks: the user decides what is stored) ----------
+
+class SaveMemoryPayload(BaseModel):
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    category: Literal["personal", "preference", "routine", "project", "people", "other"] = "other"
+    sensitive: bool = False
+
+
+class SaveMemoryExecutor(ActionExecutor):
+    kind = "save_memory"
+    payload_model = SaveMemoryPayload
+
+    def summarize(self, payload: SaveMemoryPayload, timezone: str) -> str:
+        note = " (sensitive: kept only on this computer, never sent to an AI)" if payload.sensitive else ""
+        return f"Remember: “{payload.content}”{note}"
+
+    def execute(self, ctx: ExecutionContext, payload: SaveMemoryPayload) -> dict[str, Any]:
+        from app.modules.memory import service as memory_service
+
+        memory = memory_service.create_memory(ctx.db, payload.content, payload.category, payload.sensitive)
+        return {"memory_id": memory.id}
+
+    def verify(self, ctx: ExecutionContext, payload: SaveMemoryPayload, result: dict[str, Any]):
+        from app.modules.memory.models import Memory
+
+        ctx.db.expire_all()
+        memory = ctx.db.get(Memory, result["memory_id"])
+        if memory is None or memory.content != payload.content:
+            return False, "The memory was not found after saving."
+        return True, "Saved to memory."
+
+
+class ForgetMemoryPayload(BaseModel):
+    memory_id: int
+    content: Annotated[str, StringConstraints(max_length=1000)] = ""
+
+
+class ForgetMemoryExecutor(ActionExecutor):
+    kind = "forget_memory"
+    payload_model = ForgetMemoryPayload
+
+    def summarize(self, payload: ForgetMemoryPayload, timezone: str) -> str:
+        return f"Forget: “{payload.content}”"
+
+    def execute(self, ctx: ExecutionContext, payload: ForgetMemoryPayload) -> dict[str, Any]:
+        from app.modules.memory.models import Memory
+
+        memory = ctx.db.get(Memory, payload.memory_id)
+        if memory is None:
+            raise RuntimeError("That memory no longer exists")
+        ctx.db.delete(memory)
+        return {"memory_id": payload.memory_id}
+
+    def verify(self, ctx: ExecutionContext, payload: ForgetMemoryPayload, result: dict[str, Any]):
+        from app.modules.memory.models import Memory
+
+        ctx.db.expire_all()
+        gone = ctx.db.get(Memory, payload.memory_id) is None
+        return gone, "Deleted from memory." if gone else "The memory is still there."
+
+
+# ---------- planning ----------
+
+class ApplyPlanPayload(BaseModel):
+    plan_id: int
+    date: str = ""
+    count: int = 0
+
+
+class ApplyPlanExecutor(ActionExecutor):
+    kind = "apply_plan"
+    payload_model = ApplyPlanPayload
+
+    def summarize(self, payload: ApplyPlanPayload, timezone: str) -> str:
+        return f"Apply the plan for {payload.date} ({payload.count} items)"
+
+    def execute(self, ctx: ExecutionContext, payload: ApplyPlanPayload) -> dict[str, Any]:
+        from app.modules.planning import service as planning_service
+        from app.modules.planning.models import Plan
+
+        plan = ctx.db.get(Plan, payload.plan_id)
+        if plan is None or plan.status != "proposed":
+            raise RuntimeError("This plan is no longer waiting for approval")
+        return {"changed": planning_service.apply_plan(ctx.db, plan, ctx.timezone)}
+
+    def verify(self, ctx: ExecutionContext, payload: ApplyPlanPayload, result: dict[str, Any]):
+        from app.modules.planning.models import Plan
+
+        ctx.db.expire_all()
+        plan = ctx.db.get(Plan, payload.plan_id)
+        tz = ZoneInfo(ctx.timezone)
+        wrong = []
+        for item in plan.items if plan else []:
+            task = ctx.db.get(Task, item["task_id"])
+            if item["fixed"] or task is None or item["task_id"] not in result["changed"]:
+                continue
+            local = as_utc(task.scheduled_at).astimezone(tz).strftime("%H:%M") if task.scheduled_at else None
+            if local != item["start"]:
+                wrong.append(task.title)
+        if plan is None or plan.status != "approved" or wrong:
+            return False, "Some tasks did not get their planned time: " + ", ".join(wrong)
+        return True, f"Plan applied: {len(result['changed'])} tasks scheduled, reminders set."
+
+
+class RescheduleTaskPayload(BaseModel):
+    task_id: int
+    title: Annotated[str, StringConstraints(max_length=200)] = ""
+    scheduled_at: Annotated[datetime, AfterValidator(as_utc)]
+
+
+class RescheduleTaskExecutor(ActionExecutor):
+    kind = "reschedule_task"
+    payload_model = RescheduleTaskPayload
+
+    def summarize(self, payload: RescheduleTaskPayload, timezone: str) -> str:
+        return f"Move “{payload.title}” to {format_local(payload.scheduled_at, timezone)}"
+
+    def execute(self, ctx: ExecutionContext, payload: RescheduleTaskPayload) -> dict[str, Any]:
+        task = ctx.db.get(Task, payload.task_id)
+        if task is None:
+            raise RuntimeError("That task no longer exists")
+        task_service.update_task(ctx.db, task, {"scheduled_at": payload.scheduled_at})
+        if task.status != "pending":
+            task_service.reopen_task(ctx.db, task)
+        return {"task_id": task.id}
+
+    def verify(self, ctx: ExecutionContext, payload: RescheduleTaskPayload, result: dict[str, Any]):
+        ctx.db.expire_all()
+        task = ctx.db.get(Task, payload.task_id)
+        if task is None or task.scheduled_at is None or as_utc(task.scheduled_at) != payload.scheduled_at:
+            return False, "The new time was not saved."
+        return True, f"Moved to {format_local(payload.scheduled_at, ctx.timezone)}, reminder updated."
+
+
 EXECUTORS: dict[str, ActionExecutor] = {
     executor.kind: executor
     for executor in (
@@ -306,5 +494,11 @@ EXECUTORS: dict[str, ActionExecutor] = {
         YoutubeResultsExecutor(),
         YoutubePlayExecutor(),
         MediaExecutor(),
+        WebSearchExecutor(),
+        GoogleSearchExecutor(),
+        SaveMemoryExecutor(),
+        ForgetMemoryExecutor(),
+        ApplyPlanExecutor(),
+        RescheduleTaskExecutor(),
     )
 }

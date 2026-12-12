@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { approveAction, rejectAction, type Action } from "../api/actions";
-import { announceTasksChanged, type Recurrence } from "../api/tasks";
+import { announceActionDone, approveAction, rejectAction, type Action } from "../api/actions";
+import type { Recurrence } from "../api/tasks";
 import { formatDateTime, fromLocalInput, toLocalInput } from "../lib/time";
 
 interface ActionCardProps {
@@ -13,6 +13,10 @@ const KIND_LABEL: Record<string, string> = {
   create_task: "Add task",
   open_url: "Open website",
   youtube_search: "YouTube",
+  save_memory: "Remember",
+  forget_memory: "Forget",
+  apply_plan: "Day plan",
+  reschedule_task: "Reschedule",
 };
 
 /** The approval card: "Kya mein ye kaam kar loon?" Nothing happens until the user says yes. */
@@ -40,7 +44,7 @@ export function ActionCard({ action, onChange, onResult }: ActionCardProps) {
         updated = await rejectAction(action.id);
       }
       onChange(updated);
-      if (updated.kind === "create_task" && updated.status === "done") announceTasksChanged();
+      announceActionDone(updated);
       if (updated.status === "done") onResult?.("Ho gaya. " + (updated.verification_note ?? ""));
       if (updated.status === "failed") onResult?.("Ye kaam nahi ho saka.");
     } catch (err) {

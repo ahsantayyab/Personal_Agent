@@ -2,7 +2,7 @@ import { useVoice } from "../hooks/voice";
 
 const LABELS = {
   listening: "Sun rahi hoon — bas boliye",
-  muted: "Mute hai — “AURA suno” bolein",
+  muted: "Mute hai — “Alexa suno” bolein",
   speaking: "Bol rahi hoon…",
 } as const;
 
@@ -17,7 +17,7 @@ export function VoiceBar() {
       <span className="voice-label">
         {LABELS[voice.mode]}
         {voice.musicMode && voice.mode === "listening" && (
-          <span className="voice-hint"> · Music mode: “AURA, …” se shuru karein</span>
+          <span className="voice-hint"> · Music mode: “Alexa, …” se shuru karein</span>
         )}
       </span>
       {voice.mode === "speaking" ? (

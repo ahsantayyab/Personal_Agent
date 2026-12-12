@@ -8,6 +8,8 @@ from app.core.time import as_utc
 UTCDateTime = Annotated[datetime, AfterValidator(as_utc)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Recurrence = Literal["none", "daily", "weekly"]
+Priority = Literal["low", "normal", "high"]
+Category = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 
 
 class TaskOut(BaseModel):
@@ -20,6 +22,9 @@ class TaskOut(BaseModel):
     duration_minutes: int | None
     status: Literal["pending", "done", "skipped"]
     recurrence: Recurrence
+    priority: Priority
+    category: str
+    time_flexible: bool
     created_at: UTCDateTime
     completed_at: UTCDateTime | None
     next_reminder_at: UTCDateTime | None
@@ -31,6 +36,8 @@ class TaskCreate(BaseModel):
     scheduled_at: UTCDateTime | None = None
     duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     recurrence: Recurrence = "none"
+    priority: Priority = "normal"
+    category: Category = ""
 
 
 class TaskUpdate(BaseModel):
@@ -40,6 +47,16 @@ class TaskUpdate(BaseModel):
     clear_schedule: bool = False
     duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     recurrence: Recurrence | None = None
+    priority: Priority | None = None
+    category: Category | None = None
+
+
+class TaskEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    at: UTCDateTime
+    detail: str
 
 
 class SnoozeRequest(BaseModel):

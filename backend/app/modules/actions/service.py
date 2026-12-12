@@ -9,7 +9,7 @@ from app.core.time import utcnow
 from app.modules.actions.executors import EXECUTORS, ExecutionContext
 from app.modules.actions.models import PendingAction
 
-logger = logging.getLogger("aura.actions")
+logger = logging.getLogger("alexa.actions")
 
 
 class ActionStateError(Exception):
@@ -61,6 +61,10 @@ def approve(
     executor = EXECUTORS[action.kind]
     try:
         payload = executor.payload_model.model_validate({**action.payload, **(edits or {})})
+        if getattr(payload, "time_guessed", False) and edits and "scheduled_at" in edits:
+            original = executor.payload_model.model_validate(action.payload)
+            if payload.scheduled_at != original.scheduled_at:  # the user picked the time in the card
+                payload = payload.model_copy(update={"time_guessed": False})
     except ValidationError as exc:
         raise ActionEditError(exc.errors()[0]["msg"]) from exc
 

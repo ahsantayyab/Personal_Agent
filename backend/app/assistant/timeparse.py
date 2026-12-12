@@ -68,6 +68,58 @@ class WhenResult:
     has_date: bool = False
     has_time: bool = False
     spans: list[tuple[int, int]] = field(default_factory=list)
+    # The normalized text the spans point into (number words → digits).
+    text: str = ""
+
+
+# ---------- Urdu number words and fractions → digits ----------
+
+URDU_NUMBERS = {
+    "ek": 1, "aik": 1, "do": 2, "teen": 3, "tin": 3, "char": 4, "chaar": 4, "panch": 5, "paanch": 5,
+    "chhe": 6, "chay": 6, "che": 6, "chhay": 6, "chhey": 6, "saat": 7, "sat": 7, "aath": 8, "aat": 8,
+    "nau": 9, "das": 10, "dus": 10, "gyarah": 11, "giyarah": 11, "gyara": 11, "barah": 12, "baara": 12,
+    "baarah": 12, "bara": 12,
+    "pandrah": 15, "pandra": 15, "bees": 20, "pachees": 25, "tees": 30, "pachas": 50, "pachaas": 50,
+}
+_NUMWORD = "(" + "|".join(sorted(URDU_NUMBERS, key=len, reverse=True)) + ")"
+_NUM = rf"(\d{{1,2}}|{_NUMWORD})"
+_FRACTIONS = [
+    (re.compile(rf"\b(?:saarhe|sarhe|saare|saade|sade|saadhe|sadhe)\s+{_NUM}\b"), 0, 30),
+    (re.compile(rf"\b(?:sawa|sava|swa)\s+{_NUM}\b"), 0, 15),
+    (re.compile(rf"\b(?:paune|pone|paunay|pauney)\s+{_NUM}\b"), -1, 45),
+]
+
+
+def _num(value: str) -> int:
+    return int(value) if value.isdigit() else URDU_NUMBERS[value.lower()]
+
+
+def normalize_time_words(text: str) -> str:
+    """'saarhe saat baje' → '7:30 baje', 'dhai baje' → '2:30 baje', 'das minute baad' → '10 minute baad'.
+    Everything else (including capital letters) is kept as it was."""
+    i = re.IGNORECASE
+    out = re.sub(r"\b(?:aadha|aadhe|adha|adhe|aadhay)\s+(?:ghanta|ghante|ghantay|hour)\b", "30 minute", text, flags=i)
+    out = re.sub(r"\b(?:dedh|derh|dairh)\b(?=\s+(?:baje|ghant))", "1:30", out, flags=i)
+    out = re.sub(r"\b(?:dhai|dhaai|arhai|adhai|dhayi)\b(?=\s+(?:baje|ghant))", "2:30", out, flags=i)
+    for pattern, hour_shift, minutes in _FRACTIONS:
+        def repl(m: re.Match[str], shift: int = hour_shift, mins: int = minutes) -> str:
+            hour = _num(m.group(1)) + shift
+            return f"{hour if hour > 0 else 12}:{mins:02d}"
+        out = re.compile(pattern.pattern, i).sub(repl, out)
+    # A number word right before "baje" / a time unit is a number ("do baje", "das minute").
+    out = re.sub(
+        rf"\b{_NUMWORD}\b(?=\s+(?:baje|bjay|bje|min|minute|mint|ghant|hour))",
+        lambda m: str(URDU_NUMBERS[m.group(1).lower()]),
+        out,
+        flags=i,
+    )
+    # "1:30 ghante baad" → minutes
+    return re.sub(
+        r"\b(\d{1,2}):(\d{2})\s+(?:ghanta|ghante|ghantay|hours?)\b",
+        lambda m: f"{int(m.group(1)) * 60 + int(m.group(2))} minute",
+        out,
+        flags=i,
+    )
 
 
 def _hour_from_part(hour: int, part: str | None) -> int:
@@ -144,14 +196,16 @@ def _parse_date(text: str, today: date) -> tuple[date | None, tuple[int, int] | 
 
 
 def parse_when(text: str, now: datetime) -> WhenResult:
-    """Find a date/time in `text`. `now` must be timezone-aware (user's timezone)."""
-    lowered = text.lower()
+    """Find a date/time in `text`. `now` must be timezone-aware (user's timezone).
+    Spans refer to `result.text` (the normalized text)."""
+    normalized = normalize_time_words(text)
+    lowered = normalized.lower()
 
     for pattern in RELATIVE:
         if m := pattern.search(lowered):
             amount, unit = int(m.group(1)), m.group(2)
             minutes = amount if unit.startswith("m") else amount * 60
-            return WhenResult(now + timedelta(minutes=minutes), True, True, [m.span()])
+            return WhenResult(now + timedelta(minutes=minutes), True, True, [m.span()], normalized)
 
     spans: list[tuple[int, int]] = []
     day, date_span, bare_weekday = _parse_date(lowered, now.date())
@@ -170,7 +224,7 @@ def parse_when(text: str, now: datetime) -> WhenResult:
                 break
 
     if day is None and clock is None and part_time is None:
-        return WhenResult(None)
+        return WhenResult(None, text=normalized)
 
     has_time = clock is not None or part_time is not None
     chosen_time = clock or part_time or DEFAULT_TIME
@@ -184,7 +238,7 @@ def parse_when(text: str, now: datetime) -> WhenResult:
     if bare_weekday and result <= now:
         result += timedelta(days=7)
 
-    return WhenResult(result, has_date=date_span is not None, has_time=has_time, spans=spans)
+    return WhenResult(result, has_date=date_span is not None, has_time=has_time, spans=spans, text=normalized)
 
 
 _FILLERS = re.compile(

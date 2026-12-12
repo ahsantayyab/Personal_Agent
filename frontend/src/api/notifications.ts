@@ -1,6 +1,6 @@
 import { apiGet, apiRequest } from "./client";
 
-export interface AuraNotification {
+export interface AlexaNotification {
   id: number;
   kind: "reminder" | "follow_up" | "missed" | "info" | string;
   title: string;
@@ -11,6 +11,6 @@ export interface AuraNotification {
 }
 
 export const listUnreadNotifications = () =>
-  apiGet<AuraNotification[]>("/notifications?unread_only=true");
+  apiGet<AlexaNotification[]>("/notifications?unread_only=true");
 export const markNotificationRead = (id: number) =>
-  apiRequest<AuraNotification>("POST", `/notifications/${id}/read`);
+  apiRequest<AlexaNotification>("POST", `/notifications/${id}/read`);

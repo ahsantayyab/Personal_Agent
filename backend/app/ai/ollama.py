@@ -15,7 +15,7 @@ from app.ai.provider import (
     ProviderStatus,
 )
 
-logger = logging.getLogger("aura.ai")
+logger = logging.getLogger("alexa.ai")
 
 
 class OllamaProvider(AIProvider):

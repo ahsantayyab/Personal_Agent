@@ -20,7 +20,7 @@ def _get_or_404(db: Session, action_id: int) -> PendingAction:
 
 @router.get("", response_model=list[ActionOut])
 def list_actions(status: str | None = None, db: Session = Depends(get_db)):
-    """Audit log of everything AURA proposed and did (newest first)."""
+    """Audit log of everything Alexa proposed and did (newest first)."""
     query = select(PendingAction).order_by(PendingAction.id.desc()).limit(200)
     if status:
         query = query.where(PendingAction.status == status)

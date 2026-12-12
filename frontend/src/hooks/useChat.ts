@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Action } from "../api/actions";
+import { announceActionDone, type Action } from "../api/actions";
 import {
   createConversation,
   deleteConversation as apiDeleteConversation,
@@ -15,6 +15,8 @@ export interface UiMessage extends ChatMessage {
   pending?: boolean;
   /** Error text shown under a failed reply. */
   error?: string;
+  /** What the server decided this message is ("chat" = streamed AI reply). */
+  intent?: string;
 }
 
 let tempId = 0;
@@ -129,11 +131,13 @@ export function useChat() {
                 return [updated, ...list.filter((c) => c.id !== id)];
               });
             },
+            onIntent: (kind) => updateReply({ intent: kind }),
             onToken: (chunk) =>
               setMessages((list) =>
                 list.map((m) => (m.id === replyTemp.id ? { ...m, content: m.content + chunk } : m)),
               ),
-            onDone: (saved) =>
+            onDone: (saved) => {
+              if (saved?.action) announceActionDone(saved.action);
               setMessages((list) =>
                 list.map((m) => {
                   if (m.id === replyTemp.id) return saved ?? { ...m, pending: false };
@@ -141,7 +145,8 @@ export function useChat() {
                   if (saved?.action && m.action?.id === saved.action.id) return { ...m, action: saved.action };
                   return m;
                 }),
-              ),
+              );
+            },
             onError: (message, saved) =>
               setMessages((list) =>
                 list.map((m) =>

@@ -13,12 +13,14 @@ from app.ai.cloud import FallbackProvider
 from app.ai.provider import AIProvider, AIProviderError, ChatMessage
 from app.assistant.intents import KNOWN_SITES, Intent
 
-logger = logging.getLogger("aura.assistant")
+logger = logging.getLogger("alexa.assistant")
 
 KINDS = [
     "chat", "create_task", "list_tasks", "youtube_search", "youtube_play",
-    "play_result", "media", "open_website", "confirm", "deny",
+    "play_result", "media", "open_website", "web_search", "google_search",
+    "remember", "forget", "list_memories", "plan_day", "reschedule_task", "confirm", "deny",
 ]
+MEMORY_CATEGORIES = ["personal", "preference", "routine", "project", "people", "other"]
 COMMANDS = ["volume_up", "volume_down", "set_volume", "mute", "play_pause", "next", "previous"]
 
 SCHEMA: dict[str, Any] = {
@@ -35,16 +37,33 @@ SCHEMA: dict[str, Any] = {
         "amount": {"type": "integer"},
         "site_name": {"type": "string"},
         "site_url": {"type": "string"},
+        "priority": {"type": "string", "enum": ["low", "normal", "high"]},
+        "duration": {"type": "integer"},
+        "task_category": {"type": "string"},
+        "content": {"type": "string"},
+        "category": {"type": "string", "enum": MEMORY_CATEGORIES},
+        "sensitive": {"type": "boolean"},
+        "task_title": {"type": "string"},
+        "start": {"type": "string"},
     },
     "required": ["intent"],
 }
 
-INSTRUCTIONS = """You are the command understanding step of AURA, a voice assistant on the user's Windows laptop.
+INSTRUCTIONS = """You are the command understanding step of Alexa, a voice assistant on the user's Windows laptop.
 The user speaks English, Urdu or Roman Urdu (often mixed). Speech-to-text may contain small mistakes: guess the meaning.
 Classify the LAST user message into exactly one intent and extract its fields:
 
 - create_task: the user wants to remember / be reminded of / schedule something. title = short task title in the user's language,
   WITHOUT time words. when = local date-time "YYYY-MM-DDTHH:MM" if any day or time is mentioned (else ""). recurrence if repeating.
+  priority = high if they say important/zaroori/urgent, low if "jab waqt mile"; duration in minutes if said;
+  task_category = one word like study, work, health, home, family, shopping (or "").
+- remember: wants Alexa to remember a fact about them or their life ("yaad rakhna ke ammi ka birthday 5 March hai").
+  content = the fact as a short clear sentence; category = personal | preference | routine | project | people | other;
+  sensitive = true for passwords, ID/bank/card numbers, health, money, addresses, phone numbers.
+- forget: wants a remembered fact deleted. query = words to find it.
+- list_memories: asks what Alexa remembers / knows about them.
+- plan_day: wants their day planned / a schedule made. scope = today | tomorrow; start = "HH:MM" if they say when to start.
+- reschedule_task: wants an existing task moved to another time. task_title = which task; when = new local date-time.
 - list_tasks: asks what they have to do / their schedule. scope = today | tomorrow | upcoming.
 - youtube_search: wants to see / search videos or songs (a list). query = what to search, without words like youtube/search/karo.
 - youtube_play: wants a song/video played right away (no list). query = what to play.
@@ -52,11 +71,16 @@ Classify the LAST user message into exactly one intent and extract its fields:
 - media: controls playback/volume. command: volume_up | volume_down | set_volume | mute | play_pause | next | previous.
   amount = percent change for volume_up/down ("thora" = 10, "bohat" = 30) or target for set_volume.
 - open_website: wants a website or web app opened. site_name and site_url (https://...).
+- web_search: a factual question about the world that should be looked up (people, places, history, definitions,
+  sports, events, "who/what is ..."), OR the message is unclear / you are not sure what is meant: then search your
+  best guess of the topic. query = short topic in English, like an encyclopedia title ("Muhammad Ali Jinnah").
+- google_search: explicitly asks to search Google / the internet. query = the search words.
 - confirm: says yes to the waiting approval ("haan kar do", "ok", "theek hai"). Only if an approval is waiting.
 - deny: says no / cancel to the waiting approval. Only if an approval is waiting.
-- chat: anything else (questions, conversation, advice, planning help).
+- chat: conversation, feelings, advice, opinions, planning help, maths, and general knowledge you are sure of.
 
 Current local time: {now} ({timezone}). Approval waiting: {pending}.
+{tasks}
 {results}"""
 
 
@@ -92,16 +116,20 @@ def intent_from_json(
         return None
     if kind == "create_task":
         recurrence = data.get("recurrence") if data.get("recurrence") in ("daily", "weekly") else "none"
+        priority = data.get("priority") if data.get("priority") in ("low", "normal", "high") else None
         return Intent(
             "create_task",
             title=_clean_str(data.get("title")),
             when_iso=_clean_str(data.get("when"), 40),
             recurrence=recurrence,
+            priority=priority,
+            duration=_clean_int(data.get("duration"), 5, 720),
+            task_category=_clean_str(data.get("task_category"), 40),
         )
     if kind == "list_tasks":
         scope = data.get("scope") if data.get("scope") in ("today", "tomorrow", "upcoming") else "upcoming"
         return Intent("list_tasks", scope=scope)
-    if kind in ("youtube_search", "youtube_play"):
+    if kind in ("youtube_search", "youtube_play", "web_search", "google_search"):
         query = _clean_str(data.get("query"))
         return Intent(kind, query=query) if query else None
     if kind == "play_result":
@@ -126,6 +154,25 @@ def intent_from_json(
         if not re.match(r"^https?://[^\s/]+\.[^\s]+", url):
             return None
         return Intent("open_website", site_name=name, site_url=url)
+    if kind == "remember":
+        content = _clean_str(data.get("content"), 1000)
+        if not content:
+            return None
+        category = data.get("category") if data.get("category") in MEMORY_CATEGORIES else "other"
+        return Intent("remember", content=content, category=category, sensitive=data.get("sensitive") is True)
+    if kind == "forget":
+        query = _clean_str(data.get("query")) or _clean_str(data.get("content"))
+        return Intent("forget", query=query) if query else None
+    if kind == "plan_day":
+        scope = data.get("scope") if data.get("scope") in ("today", "tomorrow") else "today"
+        start = _clean_str(data.get("start"), 5)
+        if start and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", start):
+            start = None
+        return Intent("plan_day", scope=scope, start=start)
+    if kind == "reschedule_task":
+        title = _clean_str(data.get("task_title"))
+        when = _clean_str(data.get("when"), 40)
+        return Intent("reschedule_task", title=title, when_iso=when) if title and when else None
     return Intent(kind)
 
 
@@ -138,6 +185,7 @@ async def understand(
     has_pending: bool,
     results: list[dict[str, Any]] | None,
     history: list[ChatMessage] | None = None,
+    tasks: list[str] | None = None,
 ) -> Intent | None:
     """Ask the cloud model. Returns None (→ use rules) if there is no cloud model or it fails."""
     if not isinstance(provider, FallbackProvider):
@@ -147,6 +195,7 @@ async def understand(
         timezone=timezone,
         pending="yes" if has_pending else "no",
         results=_results_block(results),
+        tasks=("User's pending tasks:\n" + "\n".join(f"- {t}" for t in tasks)) if tasks else "",
     )
     recent = [m for m in (history or []) if m.role in ("user", "assistant")][-4:]
     messages = [
