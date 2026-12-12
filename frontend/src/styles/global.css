@@ -1442,3 +1442,12 @@ textarea:focus {
     grid-column: 1 / -1;
   }
 }
+
+.voice-off {
+  border-color: color-mix(in srgb, var(--err) 45%, transparent);
+  background: color-mix(in srgb, var(--err) 8%, var(--surface));
+}
+
+.voice-off .voice-dot {
+  background: var(--err);
+}

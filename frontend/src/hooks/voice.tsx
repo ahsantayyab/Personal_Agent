@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { apiRequest } from "../api/client";
 import { afterWakeWord, isMusicControl, isMuteCommand, isUnmuteCommand, stopsMusic } from "../lib/voiceCommands";
 
 /**
@@ -35,7 +36,16 @@ export type VoiceMode = "off" | "listening" | "muted" | "speaking";
 /** The recognizer delivers its final text ~1 s after the sound: Alexa's echo can arrive after she stopped. */
 export const ECHO_TAIL_MS = 4000;
 /** Edge sometimes stops delivering anything without ending the session: restart after this long. */
-export const RECOGNITION_STALL_MS = 45_000;
+export const RECOGNITION_STALL_MS = 60_000;
+/** Tell the server log what the mic is doing (error codes only, never what was said). */
+const lastReport: Record<string, number> = {};
+export function reportVoiceEvent(event: string, detail = "") {
+  const now = Date.now();
+  if (now - (lastReport[event] ?? 0) < 10_000) return; // at most one per kind every 10 s
+  lastReport[event] = now;
+  void apiRequest("POST", "/client-log", { event, detail: detail.slice(0, 200) }).catch(() => undefined);
+}
+
 /** Music mode ends by itself this long after a song of unknown length started. */
 const MUSIC_DEFAULT_MS = 6 * 60_000;
 
@@ -182,10 +192,14 @@ interface VoiceContextValue {
 const VoiceContext = createContext<VoiceContextValue | null>(null);
 
 const FATAL_ERRORS: Record<string, string> = {
-  "not-allowed": "Microphone permission was denied. Allow it in the address bar, then switch listening on again.",
-  "service-not-allowed": "This browser doesn't allow speech recognition here. Use the Alexa desktop window (Edge).",
-  "audio-capture": "No microphone was found.",
-  "language-not-supported": "This language isn't supported by the browser's speech recognition.",
+  "not-allowed": "Mic ki ijazat nahi hai. Address bar se mic Allow karein, phir “Suno” dabayein.",
+  "service-not-allowed": "Yahan speech recognition nahi chal sakti. Alexa ki desktop window (Edge) use karein.",
+  "language-not-supported": "Ye zubaan speech recognition mein nahi hai. Settings mein doosri zubaan chunein.",
+};
+/** Temporary problems: keep retrying (slower each time) instead of giving up. */
+const RETRY_ERRORS: Record<string, string> = {
+  network: "Speech recognition ko internet chahiye. Dobara koshish kar rahi hoon…",
+  "audio-capture": "Mic nahi mil raha (kisi aur app ne to nahi le liya?). Dobara koshish kar rahi hoon…",
 };
 
 interface VoiceProviderProps {
@@ -355,6 +369,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     recognition.onresult = (event) => {
       alive();
       backoffRef.current = 250;
+      setError((current) => (current && Object.values(RETRY_ERRORS).includes(current) ? null : current));
       let pending = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
@@ -376,12 +391,13 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     };
     recognition.onerror = (event) => {
       alive();
+      if (event.error !== "no-speech" && event.error !== "aborted") reportVoiceEvent("voice-error", event.error);
       if (FATAL_ERRORS[event.error]) {
         wantRef.current = false;
         setListeningOn(false);
         setError(FATAL_ERRORS[event.error]);
-      } else if (event.error === "network") {
-        setError("Speech recognition needs internet. Retrying…");
+      } else if (RETRY_ERRORS[event.error]) {
+        setError(RETRY_ERRORS[event.error]);
         backoffRef.current = Math.min(backoffRef.current * 2, 10_000);
       }
       // "no-speech" and "aborted" are normal in a continuous session: just restart.
@@ -400,8 +416,8 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     alive();
     try {
       recognition.start();
-      setError((current) => (current?.startsWith("Speech recognition needs internet") ? null : current));
-    } catch {
+    } catch (err) {
+      reportVoiceEvent("voice-start-failed", err instanceof Error ? err.name : "");
       recognitionRef.current = null;
       restartTimer.current = window.setTimeout(startRecognition, 1000);
     }
@@ -575,11 +591,21 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       const idle = Date.now() - lastActivityRef.current;
       const current = recognitionRef.current;
       if (current && idle > RECOGNITION_STALL_MS) {
-        recognitionRef.current = null;
-        current.onend = null;
+        // Stop it and let its normal "end" restart it (starting a new one while the old one is
+        // still closing makes Edge fail). If even "end" never comes, replace it.
+        reportVoiceEvent("voice-stalled", `${Math.round(idle / 1000)}s`);
+        lastActivityRef.current = Date.now();
         current.abort();
-        startRecognition();
-      } else if (!current && idle > 5000) {
+        window.setTimeout(() => {
+          if (recognitionRef.current === current) {
+            recognitionRef.current = null;
+            current.onend = null;
+            startRecognition();
+          }
+        }, 3000);
+      } else if (!current && idle > 15_000) {
+        reportVoiceEvent("voice-restart-lost");
+        lastActivityRef.current = Date.now();
         window.clearTimeout(restartTimer.current);
         startRecognition();
       }

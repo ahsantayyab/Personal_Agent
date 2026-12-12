@@ -35,3 +35,13 @@ def test_health_reports_database_failure(client: TestClient) -> None:
 
 def test_unknown_api_route_returns_404(client: TestClient) -> None:
     assert client.get("/api/does-not-exist").status_code == 404
+
+
+def test_client_log_records_voice_events_safely(client, caplog) -> None:
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="alexa.client"):
+        response = client.post("/api/client-log", json={"event": "voice-error", "detail": "network <script>"})
+    assert response.status_code == 204
+    assert "voice-error network script" in caplog.text
+    assert client.post("/api/client-log", json={"event": "x" * 100}).status_code == 422

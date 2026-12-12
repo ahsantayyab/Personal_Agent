@@ -38,16 +38,21 @@ while ($true) {
     }
 
     Write-Log "starting Alexa"
+    $code = "?"
     $started = Get-Date
     Push-Location $Backend
     try {
         # Let cmd.exe do the redirect: in Windows PowerShell 5.1 a native program's stderr
         # (uvicorn logs there) would otherwise become a terminating error.
-        & cmd.exe /d /c "`"$Python`" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 >> `"$Log`" 2>&1"
+        # Start-Process gives it its own hidden console: a Ctrl+C that ends the server (or a
+        # crash) can then never reach and kill this supervisor.
+        $server = Start-Process -FilePath "cmd.exe" -WorkingDirectory $Backend -WindowStyle Hidden -PassThru -Wait `
+            -ArgumentList "/d /c `"`"$Python`" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 >> `"$Log`" 2>&1`""
+        $code = $server.ExitCode
     } catch {
         Write-Log "launch error: $($_.Exception.Message)"
     } finally { Pop-Location }
-    Write-Log "Alexa stopped (exit code $LASTEXITCODE) - restarting in $delay s"
+    Write-Log "Alexa stopped (exit code $code) - restarting in $delay s"
 
     # Back off if it keeps crashing right away; reset after a healthy run.
     if (((Get-Date) - $started).TotalMinutes -gt 5) { $delay = 5 } else { $delay = [Math]::Min($delay * 2, 300) }

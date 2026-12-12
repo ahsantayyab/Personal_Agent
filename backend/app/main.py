@@ -28,6 +28,7 @@ from app.modules.ai_status.router import router as ai_status_router
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.service import LoginThrottle
 from app.modules.chat.router import router as chat_router
+from app.modules.health.client_log import router as client_log_router
 from app.modules.health.router import router as health_router
 from app.modules.desktop.media import press_media_key
 from app.modules.desktop.websearch import web_search as search_web
@@ -104,7 +105,7 @@ def create_app(
     for router in (
         health_router, ai_status_router, chat_router,
         tasks_router, actions_router, notifications_router,
-        auth_router, memory_router, planning_router,
+        auth_router, memory_router, planning_router, client_log_router,
     ):
         app.include_router(router, prefix="/api")
 

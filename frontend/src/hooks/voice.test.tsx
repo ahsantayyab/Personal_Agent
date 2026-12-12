@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { afterWakeWord, isMusicControl, isMuteCommand, isUnmuteCommand } from "../lib/voiceCommands";
+import { VoiceBar } from "../components/VoiceBar";
 import { ECHO_TAIL_MS, isEcho, pickVoice, RECOGNITION_STALL_MS, speechChunks, textForSpeech, useVoice, VoiceProvider } from "./voice";
 
 describe("voice phrases", () => {
@@ -231,6 +232,30 @@ describe("hands-free listening", () => {
     act(() => current().hear("pause karo"));
     expect(heard).toEqual(["pause karo"]);
     expect(screen.getByTestId("music")).toHaveTextContent("off");
+  });
+
+  it("keeps trying after a temporary mic error; a permission error shows a Suno button", async () => {
+    render(
+      <VoiceProvider>
+        <Probe heard={[]} />
+        <VoiceBar />
+      </VoiceProvider>,
+    );
+    act(() => screen.getByText("start").click());
+    const first = current();
+    act(() => {
+      first.onerror?.({ error: "audio-capture" } as SpeechRecognitionErrorEventLike);
+      first.onend?.();
+    });
+    expect(screen.getByTestId("mode")).toHaveTextContent("listening");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(current()).not.toBe(first);
+
+    act(() => current().onerror?.({ error: "not-allowed" } as SpeechRecognitionErrorEventLike));
+    expect(screen.getByTestId("mode")).toHaveTextContent("off");
+    expect(screen.getByRole("alert")).toHaveTextContent("Mic ki ijazat");
+    act(() => screen.getByRole("button", { name: "🎤 Suno" }).click());
+    expect(screen.getByTestId("mode")).toHaveTextContent("listening");
   });
 
   it("remembers hands-free across restarts", () => {
