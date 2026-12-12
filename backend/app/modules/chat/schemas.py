@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 
 from app.core.time import as_utc
+from app.modules.actions.schemas import ActionOut
 
 UTCDateTime = Annotated[datetime, AfterValidator(as_utc)]
 
@@ -19,6 +20,7 @@ class MessageOut(BaseModel):
     status: Literal["complete", "interrupted", "error"]
     model: str | None
     created_at: UTCDateTime
+    action: ActionOut | None = None
 
 
 class ConversationOut(BaseModel):

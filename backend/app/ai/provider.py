@@ -7,7 +7,7 @@ an Ollama instance on another machine, a cloud API) means writing one new class.
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 Role = Literal["system", "user", "assistant"]
 
@@ -43,6 +43,12 @@ class AIProvider(ABC):
     @abstractmethod
     def stream_chat(self, messages: list[ChatMessage]) -> AsyncIterator[str]:
         """Yield the reply in text chunks as the model generates it."""
+
+    @abstractmethod
+    async def complete_json(
+        self, messages: list[ChatMessage], schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return a JSON object matching `schema` (structured output). Raises AIProviderError."""
 
     @abstractmethod
     async def status(self) -> ProviderStatus:

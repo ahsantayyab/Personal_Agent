@@ -50,6 +50,31 @@ Last updated: 2026-12-12
 - [x] Tests: backend 30, frontend 14; live-verified with qwen3:1.7b (first token 0.3 s when warm)
 - [ ] Basic single-owner authentication (approved: end of M2)
 
+## Milestone 2C — Calendar, Reminders, Voice  ✅ *built 2026-12-12 (awaiting your review)*
+- [x] Tasks + reminders + notifications + pending actions tables (migration 0003)
+- [x] Deterministic time parser (English + Roman Urdu: "kal 10 baje", "2 ghante baad", "agle juma sham")
+- [x] Intent detection: add task, list tasks, YouTube search, open website, normal chat
+- [x] Approval engine: every action shows a card ("Haan, kar do" / "Nahi"); nothing runs without approval; result is verified
+- [x] Scheduler worker (every 20 s, restart-safe): start reminder → "did you do it?" follow-up → "missed" if the laptop was asleep
+- [x] Windows toast notifications from the backend + in-app reminder toasts (Done / Snooze / Skip)
+- [x] Recurring tasks (daily / weekly), snooze, skip, reopen
+- [x] Calendar page (week strip + day agenda) and Tasks page (overdue / today / upcoming / anytime)
+- [x] Voice: mic input + spoken replies and reminders (browser speech; en-US, en-IN, ur-PK)
+- [x] Security: Host-header allowlist + `X-AURA-Client` header on all write requests (CSRF protection)
+- [x] 24/7: `scripts/run-forever.ps1` (auto-restart) + `install-autostart.ps1` / `uninstall-autostart.ps1` (logon task)
+- [x] Tests: backend 101, frontend 17; live-verified chat → approval → reminder
+- [x] Auto-start installed (Scheduled Task "AURA AI", verified auto-restart after a crash)
+- [ ] Private offline speech (Whisper) instead of browser cloud speech
+
+## Milestone 2B — Agent Actions & Desktop  *(proposed, see docs/agent-actions-plan.md)*
+- [!] Your review of the plan and the order of steps
+- [x] Approval engine: pending actions, approval cards ("Kya mein ye kaam kar loon?"), executor, verifier, audit log
+- [ ] Windows tools (allowed folders only, Recycle Bin for deletes, open app/URL, system info)
+- [ ] Desktop: install as app, auto-start, tray icon, Windows notifications for approvals
+- [ ] Encrypted token storage (Windows Credential Manager key)
+- [ ] Google OAuth (your own Cloud project): Gmail read/draft/send, Calendar
+- [ ] LinkedIn: drafts + official "Share on LinkedIn" (no scraping/automation)
+
 ## Milestone 3 — Memory Engine
 - [ ] Memory schema (category, content, source, sensitivity, timestamps)
 - [ ] Categories: conversational context, long-term, project, preferences/routines, activity history

@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx2 as httpx
 
@@ -76,6 +77,33 @@ class OllamaProvider(AIProvider):
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
             logger.warning("Ollama request failed: %s", type(exc).__name__)
             raise AIProviderError("Lost connection to the model while it was replying.") from exc
+
+    async def complete_json(
+        self, messages: list[ChatMessage], schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        payload = {
+            "model": self.model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": False,
+            "think": False,
+            "format": schema,
+            "options": {**self._options, "temperature": 0},
+        }
+        try:
+            response = await self._client.post("/api/chat", json=payload)
+        except httpx.ConnectError as exc:
+            raise AIUnavailableError("Can't reach Ollama.") from exc
+        except httpx.HTTPError as exc:
+            raise AIProviderError("The model did not respond.") from exc
+        if response.status_code != 200:
+            raise AIProviderError(self._describe_http_error(response))
+        try:
+            data = json.loads(response.json()["message"]["content"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise AIProviderError("The model returned invalid JSON.") from exc
+        if not isinstance(data, dict):
+            raise AIProviderError("The model returned invalid JSON.")
+        return data
 
     async def status(self) -> ProviderStatus:
         try:

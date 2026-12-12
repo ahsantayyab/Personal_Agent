@@ -2,7 +2,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { aiReady, mockApi, sseResponse } from "../test/mockApi";
+import { VoiceProvider } from "../hooks/voice";
 import { ChatPage } from "./ChatPage";
+
+const renderPage = (ui: React.ReactElement) => render(<VoiceProvider>{ui}</VoiceProvider>);
 
 const userMessage = {
   id: 1,
@@ -37,7 +40,7 @@ describe("ChatPage", () => {
         ]),
     });
 
-    render(<ChatPage aiStatus={aiReady} />);
+    renderPage(<ChatPage aiStatus={aiReady} />);
     await userEvent.type(screen.getByLabelText("Message AURA"), "Help me plan tomorrow{Enter}");
 
     expect(await screen.findByText("What time")).toBeInTheDocument();
@@ -63,8 +66,8 @@ describe("ChatPage", () => {
         ]),
     });
 
-    render(<ChatPage aiStatus={aiReady} />);
-    await userEvent.click(screen.getByRole("button", { name: "Help me plan tomorrow" }));
+    renderPage(<ChatPage aiStatus={aiReady} />);
+    await userEvent.click(screen.getByRole("button", { name: "Aaj kya karna hai?" }));
 
     expect(await screen.findByText(/Can't reach Ollama/)).toBeInTheDocument();
   });
@@ -72,7 +75,7 @@ describe("ChatPage", () => {
   it("disables the composer and explains when the model is offline", () => {
     mockApi({ "/api/chat/conversations": () => Response.json([]) });
 
-    render(<ChatPage aiStatus={{ ...aiReady, available: false, error: "Ollama is not reachable" }} />);
+    renderPage(<ChatPage aiStatus={{ ...aiReady, available: false, error: "Ollama is not reachable" }} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent("Make sure the Ollama app is running");
     expect(screen.getByLabelText("Message AURA")).toBeDisabled();
@@ -92,7 +95,7 @@ describe("ChatPage", () => {
         }),
     });
 
-    render(<ChatPage aiStatus={aiReady} />);
+    renderPage(<ChatPage aiStatus={aiReady} />);
     await userEvent.click(screen.getByRole("button", { name: /History/ }));
     await userEvent.click(await screen.findByText("Study plan", { selector: ".drawer-title" }));
 

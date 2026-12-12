@@ -12,6 +12,9 @@ export class ApiError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
+/** Required by the backend on state-changing requests (blocks cross-site requests). */
+export const CLIENT_HEADERS = { "X-AURA-Client": "web" } as const;
+
 /** Extract FastAPI's `{"detail": ...}` message when there is one. */
 export async function errorFromResponse(response: Response): Promise<ApiError> {
   let message = `Request failed with status ${response.status}`;
@@ -26,7 +29,7 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
 }
 
 export async function apiRequest<T>(
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -38,6 +41,7 @@ export async function apiRequest<T>(
     const response = await fetch(`/api${path}`, {
       method,
       headers: {
+        ...CLIENT_HEADERS,
         Accept: "application/json",
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },

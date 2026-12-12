@@ -92,6 +92,24 @@ In development, Vite (port 5173) proxies `/api` to FastAPI (port 8000), so the b
 
 **Windows dev note:** stopping uvicorn's reloader process can leave its worker running and holding port 8000. Stop the whole process tree (close the window, or `taskkill /T /F /PID <window pid>`). The reloader also doesn't notice brand-new migration files, so restart the backend after adding a migration.
 
+## Assistant, actions and reminders
+
+**Rule: the LLM proposes, code validates, you confirm, services execute.**
+
+1. `app/assistant/intents.py` decides what a message is (add task, list tasks, YouTube, open site, chat) with plain rules, not the model.
+2. `app/assistant/timeparse.py` turns "kal 10 baje" / "2 ghante baad" into a datetime with plain rules. The model never computes dates.
+3. The model only tidies wording (task title, search query) through `complete_json`; its output is cleaned again, and rule-based fallbacks run if it fails.
+4. The proposal becomes a `pending_actions` row and an approval card in chat. Nothing runs until `POST /api/actions/{id}/approve`.
+5. An executor (`app/modules/actions/executors.py`) runs the frozen, re-validated payload and then **verifies** it (for example, re-reads the task and its reminder from the database). There is no generic "run a command" executor.
+
+**Reminders** live in the `reminders` table. `app/scheduler/worker.py` polls every 20 s in the FastAPI lifespan, so the model is never responsible for timing. Each due reminder creates a `notifications` row and a Windows toast (PowerShell WinRT, data passed as base64 JSON, so text can't inject script). The start reminder schedules a follow-up; a reminder more than 2 h late (laptop asleep) is marked "missed". Recurring tasks spawn the next occurrence when completed or skipped.
+
+**Times** are stored as UTC. SQLite drops the offset, so always convert with `as_utc()` before comparing.
+
+**Security (local):** the server binds to 127.0.0.1, `TrustedHostMiddleware` rejects unknown Host headers (DNS rebinding), and every non-GET `/api/` request needs `X-AURA-Client` (a web page on another site cannot add custom headers without a CORS preflight, which is not allowed). Real login comes before any remote access.
+
+**24/7:** `scripts/run-forever.ps1` restarts the server with back-off; `install-autostart.ps1` registers it as a per-user logon Scheduled Task.
+
 ## Upcoming architecture (summary)
 
 - **The LLM proposes, code validates, the user confirms:** the model returns structured JSON proposals, which are validated with Pydantic and carried out by services.

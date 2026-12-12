@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  listUnreadNotifications,
+  markNotificationRead,
+  type AuraNotification,
+} from "../api/notifications";
+import { announceTasksChanged, completeTask, skipTask, snoozeTask } from "../api/tasks";
+import { useVoice } from "./voice";
+
+const POLL_MS = 15_000;
+
+export type NotificationAction = "done" | "snooze" | "skip" | "dismiss";
+
+/**
+ * Shows reminders created by the backend scheduler.
+ * (Windows toasts are sent by the backend itself, so they appear even with the app closed.)
+ */
+export function useNotifications() {
+  const [items, setItems] = useState<AuraNotification[]>([]);
+  const seen = useRef<Set<number> | null>(null);
+  const voice = useVoice();
+  const speakRef = useRef(voice.speak);
+  const speakEnabled = useRef(voice.settings.speakReplies);
+  speakRef.current = voice.speak;
+  speakEnabled.current = voice.settings.speakReplies;
+
+  const refresh = useCallback(async () => {
+    let unread: AuraNotification[];
+    try {
+      unread = await listUnreadNotifications();
+    } catch {
+      return;
+    }
+    const firstLoad = seen.current === null;
+    seen.current ??= new Set();
+    const fresh = unread.filter((n) => !seen.current!.has(n.id));
+    fresh.forEach((n) => seen.current!.add(n.id));
+    setItems(unread);
+
+    if (firstLoad || fresh.length === 0) return;
+    announceTasksChanged();
+    const newest = fresh[0];
+    if (speakEnabled.current) speakRef.current(`${newest.title}. ${newest.body}`);
+    if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+      new Notification(`AURA: ${newest.title}`, { body: newest.body, tag: `aura-${newest.id}` });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const act = useCallback(
+    async (notification: AuraNotification, action: NotificationAction) => {
+      setItems((list) => list.filter((n) => n.id !== notification.id));
+      try {
+        const taskId = notification.task_id;
+        if (taskId !== null && action === "done") await completeTask(taskId);
+        else if (taskId !== null && action === "snooze") await snoozeTask(taskId, 10);
+        else if (taskId !== null && action === "skip") await skipTask(taskId);
+        await markNotificationRead(notification.id);
+        if (action !== "dismiss") announceTasksChanged();
+      } finally {
+        void refresh();
+      }
+    },
+    [refresh],
+  );
+
+  return { items, act };
+}

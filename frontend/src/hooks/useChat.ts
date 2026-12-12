@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Action } from "../api/actions";
 import {
   createConversation,
   deleteConversation as apiDeleteConversation,
@@ -162,7 +163,12 @@ export function useChat() {
     [activeId, streaming],
   );
 
+  const updateAction = useCallback((action: Action) => {
+    setMessages((list) => list.map((m) => (m.action?.id === action.id ? { ...m, action } : m)));
+  }, []);
+
   return {
+    updateAction,
     conversations,
     activeId,
     messages,

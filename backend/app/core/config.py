@@ -48,6 +48,20 @@ class Settings(BaseSettings):
     # How many previous messages are sent to the model as context.
     ai_history_messages: int = Field(default=12, ge=0, le=100)
 
+    # --- Security ---
+    # Host names the API answers to (blocks DNS-rebinding attacks from websites).
+    allowed_hosts: list[str] = ["127.0.0.1", "localhost"]
+
+    # --- Scheduler & reminders ---
+    scheduler_enabled: bool = True
+    scheduler_interval_seconds: float = Field(default=20, ge=1, le=600)
+    # Ask "did you finish?" this many minutes after a task starts (if it has no duration).
+    follow_up_minutes: int = Field(default=30, ge=1, le=1440)
+    # Reminders older than this (e.g. laptop was off) are reported as "missed" instead.
+    missed_after_minutes: int = Field(default=120, ge=1)
+    # Show Windows toast notifications.
+    desktop_notifications: bool = True
+
     @field_validator("timezone")
     @classmethod
     def _validate_timezone(cls, value: str) -> str:

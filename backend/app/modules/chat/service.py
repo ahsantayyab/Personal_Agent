@@ -46,8 +46,9 @@ def add_message(
     content: str,
     status: str = "complete",
     model: str | None = None,
+    action_id: int | None = None,
 ) -> Message:
-    message = Message(role=role, content=content, status=status, model=model)
+    message = Message(role=role, content=content, status=status, model=model, action_id=action_id)
     conversation.messages.append(message)
     conversation.updated_at = utcnow()
     if role == "user" and conversation.title == DEFAULT_TITLE:

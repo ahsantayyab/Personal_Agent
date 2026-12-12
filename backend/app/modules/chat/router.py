@@ -1,5 +1,8 @@
 """Chat API. Replies stream as Server-Sent Events (SSE).
 
+Messages that ask AURA to *do* something (add a task, open YouTube, ...) get a single
+reply with an approval card attached (`message.action`) instead of an LLM stream.
+
 Event sequence for POST /api/chat/conversations/{id}/messages:
     user_message  {"message": MessageOut, "conversation_title": str}
     token         {"text": "..."}               (repeated)
@@ -17,6 +20,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.prompts import build_system_prompt
+from app.assistant import service as assistant
+from app.assistant.intents import detect_intent
 from app.ai.provider import AIProvider, AIProviderError, ChatMessage
 from app.ai.registry import get_ai_provider
 from app.core.time import local_now
@@ -76,7 +81,8 @@ def _save_assistant_reply(
     *,
     content: str,
     reply_status: str,
-    model: str,
+    model: str | None,
+    action_id: int | None = None,
 ) -> dict[str, Any] | None:
     """Store the reply in its own session (the request's session is closed by now)."""
     with session_factory() as db:
@@ -84,7 +90,8 @@ def _save_assistant_reply(
         if conversation is None:  # deleted while the reply was streaming
             return None
         message = service.add_message(
-            db, conversation, role="assistant", content=content, status=reply_status, model=model
+            db, conversation, role="assistant", content=content,
+            status=reply_status, model=model, action_id=action_id,
         )
         db.commit()
         return MessageOut.model_validate(message).model_dump(mode="json")
@@ -106,8 +113,11 @@ def send_message(
     user_message = service.add_message(db, conversation, role="user", content=body.content)
     db.commit()
 
+    now_local = local_now(settings.timezone)
+    intent = detect_intent(body.content)
+    upcoming = assistant.upcoming_for_prompt(db, now_local, settings.timezone)
     prompt = [
-        ChatMessage("system", build_system_prompt(local_now(settings.timezone), settings.timezone)),
+        ChatMessage("system", build_system_prompt(now_local, settings.timezone, upcoming)),
         *history,
         ChatMessage("user", body.content),
     ]
@@ -115,6 +125,21 @@ def send_message(
         "message": MessageOut.model_validate(user_message).model_dump(mode="json"),
         "conversation_title": conversation.title,
     }
+
+    async def action_stream() -> AsyncIterator[str]:
+        """Requests to *do* something: answer with an approval card (or data from the DB)."""
+        yield _sse("user_message", first_event)
+        reply = await assistant.handle_intent(
+            intent, body.content,
+            provider=provider, session_factory=session_factory,
+            timezone=settings.timezone, now_local=now_local, conversation_id=conversation_id,
+        )
+        yield _sse("token", {"text": reply.text})
+        saved = _save_assistant_reply(
+            session_factory, conversation_id, content=reply.text, reply_status="complete",
+            model=provider.model if reply.used_model else None, action_id=reply.action_id,
+        )
+        yield _sse("done", {"message": saved})
 
     async def event_stream() -> AsyncIterator[str]:
         yield _sse("user_message", first_event)
@@ -150,7 +175,7 @@ def send_message(
             yield _sse("done", {"message": saved})
 
     return StreamingResponse(
-        event_stream(),
+        event_stream() if intent.kind == "chat" else action_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

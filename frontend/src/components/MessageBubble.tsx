@@ -1,7 +1,15 @@
+import type { Action } from "../api/actions";
 import type { UiMessage } from "../hooks/useChat";
+import { ActionCard } from "./ActionCard";
 import { Markdown } from "./Markdown";
 
-export function MessageBubble({ message }: { message: UiMessage }) {
+interface MessageBubbleProps {
+  message: UiMessage;
+  onActionChange?: (action: Action) => void;
+  onActionResult?: (text: string) => void;
+}
+
+export function MessageBubble({ message, onActionChange, onActionResult }: MessageBubbleProps) {
   if (message.role === "user") {
     return (
       <div className="message message-user">
@@ -23,6 +31,13 @@ export function MessageBubble({ message }: { message: UiMessage }) {
           </span>
         ) : (
           <Markdown text={message.content} />
+        )}
+        {message.action && (
+          <ActionCard
+            action={message.action}
+            onChange={(action) => onActionChange?.(action)}
+            onResult={onActionResult}
+          />
         )}
         {message.status === "interrupted" && <p className="message-note">Stopped</p>}
         {message.status === "error" && (

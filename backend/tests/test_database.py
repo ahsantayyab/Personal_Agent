@@ -7,8 +7,10 @@ def test_migrations_run_on_startup(client: TestClient) -> None:
 
     assert "alembic_version" in inspect(engine).get_table_names()
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
-    assert {"conversations", "messages"} <= set(inspect(engine).get_table_names())
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
+    assert {
+        "conversations", "messages", "tasks", "reminders", "notifications", "pending_actions"
+    } <= set(inspect(engine).get_table_names())
 
 
 def test_sqlite_pragmas_enabled(client: TestClient) -> None:

@@ -7,6 +7,7 @@ const baseRoutes = {
   "/api/health": () => Response.json(healthyResponse),
   "/api/ai/status": () => Response.json(aiReady),
   "/api/chat/conversations": () => Response.json([]),
+  "/api/notifications?unread_only=true": () => Response.json([]),
 };
 
 describe("App", () => {
@@ -31,7 +32,7 @@ describe("App", () => {
     mockApi(baseRoutes);
     render(<App />);
 
-    for (const label of ["Chat", "Today", "Tasks", "Memory", "Settings"]) {
+    for (const label of ["Chat", "Calendar", "Tasks", "Memory", "Settings"]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument();
     }
   });
@@ -50,5 +51,7 @@ describe("App", () => {
     expect(screen.getByText("AURA AI v0.1.0")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "AI model" })).toBeInTheDocument();
     expect(screen.getAllByText("qwen3:1.7b").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Voice" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Run 24/7" })).toBeInTheDocument();
   });
 });

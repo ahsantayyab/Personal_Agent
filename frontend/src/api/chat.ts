@@ -1,4 +1,5 @@
-import { apiGet, apiRequest, ApiError, errorFromResponse } from "./client";
+import type { Action } from "./actions";
+import { apiGet, apiRequest, ApiError, CLIENT_HEADERS, errorFromResponse } from "./client";
 import { SseParser } from "./sse";
 
 export type MessageStatus = "complete" | "interrupted" | "error";
@@ -10,6 +11,8 @@ export interface ChatMessage {
   status: MessageStatus;
   model: string | null;
   created_at: string;
+  /** Approval card attached to this message ("Kya mein ye kaam kar loon?"). */
+  action?: Action | null;
 }
 
 export interface Conversation {
@@ -52,7 +55,7 @@ export async function streamMessage(
   try {
     response = await fetch(`/api/chat/conversations/${conversationId}/messages`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ content }),
       credentials: "same-origin",
       signal,

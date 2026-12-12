@@ -46,6 +46,11 @@ class Message(Base):
     status: Mapped[str] = mapped_column(String(16), default="complete")
     # Which model wrote an assistant message (useful when comparing models).
     model: Mapped[str | None] = mapped_column(String(100))
+    # An approval card attached to this assistant message ("Kya mein ye kaam kar loon?").
+    action_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pending_actions.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
+    action: Mapped["PendingAction | None"] = relationship("PendingAction")  # noqa: F821

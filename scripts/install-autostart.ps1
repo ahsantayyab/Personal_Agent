@@ -1,0 +1,47 @@
+<#
+.SYNOPSIS
+    Make AURA start automatically when you log in to Windows and keep it running 24/7.
+
+    Creates a Windows Scheduled Task "AURA AI" for YOUR user only (no admin needed):
+      - starts at logon, hidden (no window)
+      - runs scripts\run-forever.ps1, which restarts AURA if it crashes
+      - keeps running on battery, no time limit
+    Remove it any time with .\scripts\uninstall-autostart.ps1
+
+    Note: reminders can't fire while the laptop is asleep or shut down.
+    Missed reminders are shown as soon as it wakes up.
+
+.PARAMETER StartNow
+    Start it immediately instead of asking.
+#>
+param([switch]$StartNow)
+$ErrorActionPreference = "Stop"
+$TaskName = "AURA AI"
+$Script = Join-Path $PSScriptRoot "run-forever.ps1"
+$Root = Split-Path -Parent $PSScriptRoot
+
+if (-not (Test-Path (Join-Path $Root "backend\.venv\Scripts\python.exe"))) {
+    throw "Backend not set up yet. Run .\scripts\setup.ps1 first."
+}
+
+$action = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`"" `
+    -WorkingDirectory $Root
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -MultipleInstances IgnoreNew
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
+    -Settings $settings -Principal $principal `
+    -Description "Runs AURA AI (local assistant) in the background and keeps reminders working." -Force | Out-Null
+
+Write-Host "Installed. AURA will start automatically at every login." -ForegroundColor Green
+if (-not $StartNow) { $StartNow = (Read-Host "Start it now? (y/n)") -match '^(y|yes|haan|ha)$' }
+if ($StartNow) {
+    Start-ScheduledTask -TaskName $TaskName
+    Write-Host "Started. Open http://127.0.0.1:8000 in a few seconds." -ForegroundColor Green
+}

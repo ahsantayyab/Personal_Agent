@@ -766,3 +766,427 @@ code {
     display: none;
   }
 }
+
+/* ---------- Pages ---------- */
+.page {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.page .card {
+  max-width: none;
+}
+
+.section-title {
+  margin-bottom: 12px;
+}
+
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.code-block {
+  background: var(--surface-2);
+  padding: 10px 12px;
+  border-radius: 10px;
+  overflow-x: auto;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.setting-row.column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  outline-offset: 1px;
+}
+
+/* ---------- Approval card ---------- */
+.action-card {
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.action-card.action-done {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 6%, var(--surface));
+}
+
+.action-card.action-failed {
+  border-color: color-mix(in srgb, var(--err) 45%, var(--border));
+}
+
+.action-card.action-rejected {
+  opacity: 0.75;
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.action-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.action-kind {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.action-risk {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+}
+
+.action-form {
+  display: grid;
+  gap: 10px;
+}
+
+.action-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.action-summary {
+  margin: 0 0 6px;
+}
+
+.action-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.action-ok {
+  color: var(--ok);
+  margin: 4px 0 0;
+}
+
+.action-warn {
+  color: var(--warn);
+  margin: 4px 0 0;
+}
+
+.action-error {
+  color: var(--err);
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+}
+
+/* ---------- Calendar ---------- */
+.week-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.day-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.day-pill.today .day-number {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.day-pill.selected {
+  background: var(--accent);
+  color: #fff;
+}
+
+.day-pill.selected .day-number {
+  color: #fff;
+}
+
+.day-name {
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.day-number {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.day-dot {
+  min-height: 1em;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* ---------- Tasks ---------- */
+.task-section h3 {
+  font-size: 0.95rem;
+  margin: 16px 0 6px;
+}
+
+.task-section:first-child h3 {
+  margin-top: 0;
+}
+
+.task-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-row:last-child {
+  border-bottom: none;
+}
+
+.task-check {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  background: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  color: #fff;
+}
+
+.task-done .task-check {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.task-title {
+  overflow-wrap: anywhere;
+}
+
+.task-done .task-title,
+.task-skipped .task-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.task-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.task-overdue .task-meta {
+  color: var(--err);
+}
+
+.task-actions {
+  display: flex;
+  align-items: center;
+}
+
+.task-form {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 767px) {
+  .task-form {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .task-form input:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---------- Composer extras ---------- */
+.composer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composer-error {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--err);
+}
+
+.composer button.mic {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.composer button.mic.listening {
+  background: var(--err);
+  color: #fff;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--err) 20%, transparent);
+  }
+}
+
+/* ---------- Reminder toasts ---------- */
+.toasts {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 24px));
+}
+
+.toast {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 14px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 18%);
+  padding: 12px 14px;
+  animation: drop-in 0.2s ease-out;
+}
+
+.toast-missed {
+  border-left-color: var(--warn);
+}
+
+.toast-follow_up {
+  border-left-color: var(--ok);
+}
+
+@keyframes drop-in {
+  from {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+}
+
+.toast-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toast-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-time {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.toast p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.toast-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.toast-actions .button {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+
+.toast-more {
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer button.mic.listening,
+  .toast {
+    animation: none;
+  }
+}

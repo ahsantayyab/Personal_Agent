@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "./components/Icon";
 
-export const ROUTE_IDS = ["chat", "today", "tasks", "memory", "settings"] as const;
+export const ROUTE_IDS = ["chat", "calendar", "tasks", "memory", "settings"] as const;
 export type RouteId = (typeof ROUTE_IDS)[number];
 
 export interface RouteInfo {
@@ -21,17 +21,17 @@ export const ROUTES: RouteInfo[] = [
     milestone: "Milestone 2",
   },
   {
-    id: "today",
-    label: "Today",
-    icon: <Icon name="sun" />,
-    description: "Your approved schedule for the day, with reminders and check-ins.",
-    milestone: "Milestone 5",
+    id: "calendar",
+    label: "Calendar",
+    icon: <Icon name="calendar" />,
+    description: "Your week and today's agenda.",
+    milestone: "Milestone 4",
   },
   {
     id: "tasks",
     label: "Tasks",
     icon: <Icon name="check" />,
-    description: "Everything you need to do, with priorities and due dates.",
+    description: "Everything you need to do, with times and reminders.",
     milestone: "Milestone 4",
   },
   {
@@ -45,7 +45,7 @@ export const ROUTES: RouteInfo[] = [
     id: "settings",
     label: "Settings",
     icon: <Icon name="gear" />,
-    description: "Server status, model, timezone and notification preferences.",
+    description: "Server status, model, voice and notification preferences.",
     milestone: "Milestone 1",
   },
 ];

@@ -2,7 +2,7 @@
 
 **A private, local-first personal AI assistant.** AURA holds natural conversations, remembers what matters to you, manages tasks, plans your day and follows up on progress. It runs on your own computer with a small open-source AI model, so it needs no paid AI subscription.
 
-> **Status:** early development. You can chat with a local model; authentication is next. See [TASKS.md](TASKS.md) for progress and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full design.
+> **Status:** early development. You can chat with a local model, add tasks by chat or voice, get reminders and Windows notifications, and let AURA open YouTube or websites after you approve. Authentication is next. See [TASKS.md](TASKS.md) for progress and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full design.
 
 ## Features (roadmap)
 
@@ -10,12 +10,17 @@
 |---|---|
 | App foundation (API, database, responsive UI) | ✅ Done |
 | Chat with a local AI model (Ollama), streaming, saved history | ✅ Done |
+| Calendar, tasks and reminders (Windows notifications, follow-ups, recurring) | ✅ Done |
+| Approval cards: AURA asks "Kya mein ye kaam kar loon?" before every action | ✅ Done |
+| Open YouTube searches and websites (after approval) | ✅ Done |
+| Voice input and spoken replies (browser speech) | ✅ Done (basic) |
+| Run 24/7 (auto-start + auto-restart) | ✅ Script ready |
 | Login (single owner) | ⏳ Milestone 2 |
 | Persistent, user-controlled memory | ⏳ Milestone 3 |
-| Natural-language task management | ⏳ Milestone 4 |
-| Daily planning, reminders and check-ins | ⏳ Milestone 5 |
+| Richer task management (priorities, categories) | ⏳ Milestone 4 |
+| Daily planning and schedule builder | ⏳ Milestone 5 |
 | iPhone access (PWA over Tailscale) | ⏳ Milestone 6 |
-| Voice | ⏳ Milestone 7 |
+| Private offline voice (Whisper) | ⏳ Milestone 7 |
 
 ## Architecture at a glance
 
@@ -110,8 +115,35 @@ Settings are read from `.env` in the project root (created from [.env.example](.
 | `AURA_DATABASE_URL` | `sqlite:///<project>/data/aura.db` | Database location |
 | `AURA_TIMEZONE` | `Asia/Karachi` | Your IANA timezone |
 | `AURA_LOG_LEVEL` | `INFO` | Logging verbosity |
+| `AURA_SCHEDULER_INTERVAL_SECONDS` | `20` | How often reminders are checked |
+| `AURA_FOLLOW_UP_MINUTES` | `30` | When AURA asks "did you do it?" |
+| `AURA_MISSED_AFTER_MINUTES` | `120` | Late reminders (laptop asleep) are shown as missed |
+| `AURA_DESKTOP_NOTIFICATIONS` | `true` | Windows toast notifications |
 
 Your data lives in `data/`, which is git-ignored. Never commit `.env` or `data/`.
+
+## Run AURA 24/7
+
+Reminders only fire while AURA is running. To start it automatically at login and restart it if it crashes:
+
+```powershell
+.\scripts\install-autostart.ps1     # creates a Scheduled Task "AURA AI" for your user (no admin)
+.\scripts\uninstall-autostart.ps1   # removes it
+```
+
+Logs go to `data\logs\aura.log`. A sleeping or shut-down laptop cannot fire reminders; anything missed is shown when it wakes up.
+
+## Using it
+
+Type or speak (🎤) in Chat, in English or Roman Urdu:
+
+- "kal 10 baje research paper karna hai" → approval card → task + reminder
+- "aaj kya karna hai?" → today's tasks, straight from the database
+- "youtube pe lofi music chalao" / "gmail kholo" → approval card → opens in your browser
+
+AURA never acts on its own: every action shows a card, and nothing happens until you press **Haan, kar do**.
+
+Voice uses your browser's speech engine. In Chrome and Edge your audio is sent to Google/Microsoft for recognition.
 
 ## API
 
@@ -119,6 +151,10 @@ Your data lives in `data/`, which is git-ignored. Never commit `.env` or `data/`
 - `GET /api/ai/status`: whether Ollama is reachable and the model is installed
 - `GET|POST /api/chat/conversations`, `GET|DELETE /api/chat/conversations/{id}`
 - `POST /api/chat/conversations/{id}/messages`: send a message; the reply streams back as Server-Sent Events
+- `GET|POST /api/tasks`, `GET|PATCH|DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/complete|skip|reopen|snooze`
+- `GET /api/actions`, `POST /api/actions/{id}/approve|reject`: approval queue
+- `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`
+- All non-GET requests need the header `X-AURA-Client` (blocks cross-site requests from other web pages)
 - Interactive API docs (development only): <http://127.0.0.1:8000/api/docs>
 
 ## Project layout
