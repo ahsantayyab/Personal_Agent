@@ -12,19 +12,41 @@ export class ApiError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
-export async function apiGet<T>(path: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+/** Extract FastAPI's `{"detail": ...}` message when there is one. */
+export async function errorFromResponse(response: Response): Promise<ApiError> {
+  let message = `Request failed with status ${response.status}`;
+  try {
+    const body = await response.json();
+    if (typeof body?.detail === "string") message = body.detail;
+    else if (Array.isArray(body?.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
+  } catch {
+    /* not JSON */
+  }
+  return new ApiError(message, response.status);
+}
+
+export async function apiRequest<T>(
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const response = await fetch(`/api${path}`, {
-      headers: { Accept: "application/json" },
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       credentials: "same-origin",
       signal: controller.signal,
     });
-    if (!response.ok) {
-      throw new ApiError(`Request failed with status ${response.status}`, response.status);
-    }
+    if (!response.ok) throw await errorFromResponse(response);
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -34,3 +56,6 @@ export async function apiGet<T>(path: string, timeoutMs = DEFAULT_TIMEOUT_MS): P
     clearTimeout(timer);
   }
 }
+
+export const apiGet = <T>(path: string, timeoutMs?: number) =>
+  apiRequest<T>("GET", path, undefined, timeoutMs);

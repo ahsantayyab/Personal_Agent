@@ -1,35 +1,26 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { aiReady, healthyResponse, mockApi } from "./test/mockApi";
 
-const healthyResponse = {
-  status: "ok",
-  app: "AURA AI",
-  version: "0.1.0",
-  environment: "test",
-  database: "ok",
-  timezone: "Asia/Karachi",
-  server_time: "2026-12-12T08:00:00Z",
+const baseRoutes = {
+  "/api/health": () => Response.json(healthyResponse),
+  "/api/ai/status": () => Response.json(aiReady),
+  "/api/chat/conversations": () => Response.json([]),
 };
-
-function mockFetch(impl: () => Promise<Response>) {
-  return vi.spyOn(globalThis, "fetch").mockImplementation(impl);
-}
 
 describe("App", () => {
   it("shows the backend as online when /api/health succeeds", async () => {
-    const fetchSpy = mockFetch(async () => Response.json(healthyResponse));
+    const fetchSpy = mockApi(baseRoutes);
 
     render(<App />);
 
-    expect(await screen.findByText("Online")).toBeInTheDocument();
+    expect((await screen.findAllByText("Online")).length).toBeGreaterThan(0);
     expect(fetchSpy).toHaveBeenCalledWith("/api/health", expect.any(Object));
   });
 
   it("shows the backend as offline when the server is unreachable", async () => {
-    mockFetch(async () => {
-      throw new TypeError("Failed to fetch");
-    });
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
 
     render(<App />);
 
@@ -37,7 +28,7 @@ describe("App", () => {
   });
 
   it("renders all navigation sections", () => {
-    mockFetch(async () => Response.json(healthyResponse));
+    mockApi(baseRoutes);
     render(<App />);
 
     for (const label of ["Chat", "Today", "Tasks", "Memory", "Settings"]) {
@@ -45,8 +36,8 @@ describe("App", () => {
     }
   });
 
-  it("navigates to Settings and shows server details", async () => {
-    mockFetch(async () => Response.json(healthyResponse));
+  it("navigates to Settings and shows server and AI details", async () => {
+    mockApi(baseRoutes);
     render(<App />);
 
     act(() => {
@@ -57,5 +48,7 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByText("Asia/Karachi")).toBeInTheDocument());
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
     expect(screen.getByText("AURA AI v0.1.0")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "AI model" })).toBeInTheDocument();
+    expect(screen.getAllByText("qwen3:1.7b").length).toBeGreaterThan(0);
   });
 });

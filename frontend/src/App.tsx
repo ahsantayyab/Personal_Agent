@@ -1,5 +1,6 @@
 import { NavBar } from "./components/NavBar";
 import { StatusBadge } from "./components/StatusBadge";
+import { useAiStatus } from "./hooks/useAiStatus";
 import { useHashRoute } from "./hooks/useHashRoute";
 import { useHealth } from "./hooks/useHealth";
 import { ChatPage } from "./pages/ChatPage";
@@ -10,6 +11,7 @@ import { ROUTE_IDS, ROUTES } from "./routes";
 export default function App() {
   const routeId = useHashRoute(ROUTE_IDS, "chat");
   const healthInfo = useHealth();
+  const ai = useAiStatus();
   const route = ROUTES.find((r) => r.id === routeId)!;
 
   return (
@@ -22,9 +24,14 @@ export default function App() {
           <StatusBadge state={healthInfo.state} />
         </header>
 
-        <div className="content">
-          {routeId === "chat" && <ChatPage />}
-          {routeId === "settings" && <SettingsPage {...healthInfo} />}
+        <div className={routeId === "chat" ? "content content-chat" : "content"}>
+          {/* ChatPage stays mounted so a streaming reply survives switching tabs. */}
+          <div className="route" hidden={routeId !== "chat"}>
+            <ChatPage aiStatus={ai.status} />
+          </div>
+          {routeId === "settings" && (
+            <SettingsPage {...healthInfo} aiStatus={ai.status} refreshAi={ai.refresh} />
+          )}
           {routeId !== "chat" && routeId !== "settings" && <PlaceholderPage route={route} />}
         </div>
       </main>

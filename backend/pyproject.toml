@@ -14,6 +14,8 @@ dependencies = [
     "pydantic-settings>=2.3",
     "sqlalchemy>=2.0.30",
     "alembic>=1.13",
+    # Async HTTP client (talks to Ollama). Maintained successor of httpx.
+    "httpx2>=2.18",
     # Windows has no system timezone database; zoneinfo needs this package.
     "tzdata>=2024.1",
 ]
@@ -21,8 +23,6 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
-    # HTTP client used by FastAPI's TestClient.
-    "httpx2>=2.18",
 ]
 
 [tool.setuptools.packages.find]

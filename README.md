@@ -2,14 +2,15 @@
 
 **A private, local-first personal AI assistant.** AURA holds natural conversations, remembers what matters to you, manages tasks, plans your day and follows up on progress. It runs on your own computer with a small open-source AI model, so it needs no paid AI subscription.
 
-> **Status:** early development (Milestone 1 - Foundation complete). See [TASKS.md](TASKS.md) for progress and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full design.
+> **Status:** early development. You can chat with a local model; authentication is next. See [TASKS.md](TASKS.md) for progress and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full design.
 
 ## Features (roadmap)
 
 | Feature | Status |
 |---|---|
 | App foundation (API, database, responsive UI) | ✅ Done |
-| Chat with a local AI model (Ollama) | ⏳ Milestone 2 |
+| Chat with a local AI model (Ollama), streaming, saved history | ✅ Done |
+| Login (single owner) | ⏳ Milestone 2 |
 | Persistent, user-controlled memory | ⏳ Milestone 3 |
 | Natural-language task management | ⏳ Milestone 4 |
 | Daily planning, reminders and check-ins | ⏳ Milestone 5 |
@@ -30,7 +31,23 @@ Details: [docs/architecture.md](docs/architecture.md).
 - **Python 3.11 or newer**: <https://www.python.org/downloads/>
 - **Node.js 20 or newer** (with npm): <https://nodejs.org/>
 - **Git**
-- About 500 MB of disk space for dependencies (AI models come later and are about 1–2 GB each)
+- **Ollama**: <https://ollama.com/download> (Windows: `winget install Ollama.Ollama`)
+- About 500 MB of disk space for dependencies, plus about 1.3 GB for the default model
+
+### Set up the AI model
+
+```powershell
+ollama pull qwen3:1.7b
+```
+
+On a laptop with a small C: drive, set `OLLAMA_MODELS` (a user environment variable) to a folder on another drive **before** pulling. Restart Ollama afterwards. To use a different model, pull it and set `AURA_AI_MODEL` in `.env`.
+
+Check that the model runs well on your machine:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe tools\benchmark_model.py qwen3:1.7b
+```
 
 > **Windows note:** if Smart App Control is enabled, it may block launchers such as `pip.exe`. All commands in this project use `python -m <tool>` instead, which works.
 
@@ -99,6 +116,9 @@ Your data lives in `data/`, which is git-ignored. Never commit `.env` or `data/`
 ## API
 
 - `GET /api/health`: application and database status
+- `GET /api/ai/status`: whether Ollama is reachable and the model is installed
+- `GET|POST /api/chat/conversations`, `GET|DELETE /api/chat/conversations/{id}`
+- `POST /api/chat/conversations/{id}/messages`: send a message; the reply streams back as Server-Sent Events
 - Interactive API docs (development only): <http://127.0.0.1:8000/api/docs>
 
 ## Project layout

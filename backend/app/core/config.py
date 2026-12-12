@@ -37,6 +37,17 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Karachi"
     frontend_dist: Path = PROJECT_ROOT / "frontend" / "dist"
 
+    # --- AI provider ---
+    ai_provider: Literal["ollama"] = "ollama"
+    ai_model: str = "qwen3:1.7b"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ai_context_tokens: int = Field(default=4096, ge=512, le=131072)
+    ai_temperature: float = Field(default=0.6, ge=0.0, le=2.0)
+    # Max seconds to wait for the model to start replying (includes model load time).
+    ai_timeout_seconds: float = Field(default=180, gt=0)
+    # How many previous messages are sent to the model as context.
+    ai_history_messages: int = Field(default=12, ge=0, le=100)
+
     @field_validator("timezone")
     @classmethod
     def _validate_timezone(cls, value: str) -> str:

@@ -32,20 +32,22 @@ Last updated: 2026-12-12
 - [x] PowerShell scripts: `setup.ps1`, `dev.ps1`, `start.ps1`
 - [x] README with quick start
 - [x] `docs/architecture.md`
-- [ ] First git commit (waiting for your go-ahead)
+- [x] First commit pushed to GitHub (`ahsantayyab/Personal_Agent`, branch `main`)
 
 ---
 
 ## Milestone 2 — Local AI Integration
-- [ ] Get approval, then install Ollama (`winget`) and set `OLLAMA_MODELS` to D:
-- [ ] Get approval, then pull one candidate model (~1–2 GB)
-- [ ] Benchmark script: tokens/s, RAM, JSON reliability across candidates
-- [ ] `AIProvider` interface + Ollama implementation + fake provider for tests
-- [ ] Conversation + message tables
-- [ ] Chat endpoint with SSE streaming
-- [ ] Chat UI: streaming, history, new conversation
-- [ ] Graceful handling when Ollama is down or slow
-- [ ] Model selection in settings
+- [x] Ollama 0.40.21 installed; models on `D:\AI\ollama\models`; bound to 127.0.0.1; 1 model / 1 request; 10 min keep-alive
+- [x] Pulled `qwen3:1.7b` (Q4_K_M, 1.27 GB)
+- [x] Benchmark script `backend/tools/benchmark_model.py` (2026-12-12 result for qwen3:1.7b: ~15 tok/s output, ~160 tok/s prompt, 1.76 GiB RAM, 3–4 s cold load, JSON task extraction 3/3)
+- [x] `AIProvider` interface + Ollama implementation (httpx2) + fake provider for tests
+- [x] Conversation + message tables (migration 0002), message status: complete / interrupted / error
+- [x] Chat API with SSE streaming; Stop keeps partial replies; failed replies excluded from model history
+- [x] `GET /api/ai/status` (runtime reachable, model installed)
+- [x] Chat UI: live streaming, safe Markdown, Stop, history drawer, delete, suggestions, mobile-friendly composer
+- [x] Graceful handling when Ollama is down or the model is missing (banner + disabled composer)
+- [x] AI model info in Settings; model configured via `AURA_AI_MODEL`
+- [x] Tests: backend 30, frontend 14; live-verified with qwen3:1.7b (first token 0.3 s when warm)
 - [ ] Basic single-owner authentication (approved: end of M2)
 
 ## Milestone 3 — Memory Engine
@@ -105,6 +107,5 @@ Last updated: 2026-12-12
 ## Blocked / Waiting on Decisions
 | Item | Waiting on |
 |---|---|
-| First commit | Your go-ahead |
 | Ollama install + model download (M2) | Your approval |
 | License | Your choice (M8) |

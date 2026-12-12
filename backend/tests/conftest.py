@@ -1,11 +1,14 @@
-"""Shared test fixtures. Every test gets its own temporary database."""
+"""Shared test fixtures. Every test gets its own temporary database and a fake AI model."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai.fake import FakeProvider
 from app.core.config import Settings
 from app.main import create_app
 
@@ -21,7 +24,21 @@ def settings(tmp_path: Path) -> Settings:
 
 
 @pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
+def fake_provider() -> FakeProvider:
+    return FakeProvider()
+
+
+@pytest.fixture
+def client(settings: Settings, fake_provider: FakeProvider) -> Iterator[TestClient]:
     # Using the client as a context manager runs startup (migrations) and shutdown.
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings, ai_provider=fake_provider)) as test_client:
         yield test_client
+
+
+def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
+    """Turn an SSE response body into [(event, data), ...]."""
+    events = []
+    for block in body.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        events.append((fields["event"], json.loads(fields["data"])))
+    return events

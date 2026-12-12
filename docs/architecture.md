@@ -78,9 +78,22 @@ Layout: a sidebar on screens 768 px and wider, and a bottom tab bar on phones, r
 
 In development, Vite (port 5173) proxies `/api` to FastAPI (port 8000), so the browser always talks to a single origin, just as in production.
 
+## AI layer (`backend/app/ai`)
+
+| File | Role |
+|---|---|
+| `provider.py` | `AIProvider` interface (`stream_chat`, `status`) plus errors whose messages are safe to show users |
+| `ollama.py` | Ollama implementation: streams `/api/chat` (NDJSON) and sends `think: false` (faster on CPU) |
+| `fake.py` | Scripted provider used by all tests, so tests never need a model |
+| `registry.py` | Builds the provider from settings; `get_ai_provider` FastAPI dependency |
+| `prompts.py` | Short system prompt with the current local date and time |
+
+**Chat request flow:** the router saves the user message, then builds the prompt (system prompt, the last `AURA_AI_HISTORY_MESSAGES` usable messages, and the new message) and streams Server-Sent Events: `user_message`, then `token`… and finally `done` or `error`. The assistant reply is saved when the stream ends, using its own DB session. If the client disconnects (Stop button), the partial text is saved with status `interrupted`. Replies with status `error` are never sent back to the model as history.
+
+**Windows dev note:** stopping uvicorn's reloader process can leave its worker running and holding port 8000. Stop the whole process tree (close the window, or `taskkill /T /F /PID <window pid>`). The reloader also doesn't notice brand-new migration files, so restart the backend after adding a migration.
+
 ## Upcoming architecture (summary)
 
-- **AI provider abstraction** (Milestone 2): `AIProvider` interface; Ollama first; a fake provider for tests.
 - **The LLM proposes, code validates, the user confirms:** the model returns structured JSON proposals, which are validated with Pydantic and carried out by services.
 - **Scheduler** (Milestone 5): a `reminders` table plus a polling worker. It is restart-safe and never depends on the LLM.
 - **Auth** (end of Milestone 2): a single owner, scrypt password hash, server-side sessions, HttpOnly cookies.

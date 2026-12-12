@@ -1,0 +1,156 @@
+"""Chat API. Replies stream as Server-Sent Events (SSE).
+
+Event sequence for POST /api/chat/conversations/{id}/messages:
+    user_message  {"message": MessageOut, "conversation_title": str}
+    token         {"text": "..."}               (repeated)
+    done          {"message": MessageOut}       on success
+    error         {"error": str, "message": MessageOut | null}   if the model fails
+"""
+
+import json
+import logging
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.ai.prompts import build_system_prompt
+from app.ai.provider import AIProvider, AIProviderError, ChatMessage
+from app.ai.registry import get_ai_provider
+from app.core.time import local_now
+from app.db.session import get_db
+from app.modules.chat import service
+from app.modules.chat.models import Conversation
+from app.modules.chat.schemas import (
+    ConversationDetail,
+    ConversationOut,
+    MessageCreate,
+    MessageOut,
+)
+
+logger = logging.getLogger("aura.chat")
+
+router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+def _get_or_404(db: Session, conversation_id: int) -> Conversation:
+    conversation = service.get_conversation(db, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return conversation
+
+
+@router.get("/conversations", response_model=list[ConversationOut])
+def list_conversations(db: Session = Depends(get_db)):
+    return service.list_conversations(db)
+
+
+@router.post("/conversations", response_model=ConversationOut, status_code=201)
+def create_conversation(db: Session = Depends(get_db)):
+    conversation = service.create_conversation(db)
+    db.commit()
+    return conversation
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
+def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
+    return _get_or_404(db, conversation_id)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: int, db: Session = Depends(get_db)) -> Response:
+    service.delete_conversation(db, _get_or_404(db, conversation_id))
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _save_assistant_reply(
+    session_factory: sessionmaker[Session],
+    conversation_id: int,
+    *,
+    content: str,
+    reply_status: str,
+    model: str,
+) -> dict[str, Any] | None:
+    """Store the reply in its own session (the request's session is closed by now)."""
+    with session_factory() as db:
+        conversation = service.get_conversation(db, conversation_id)
+        if conversation is None:  # deleted while the reply was streaming
+            return None
+        message = service.add_message(
+            db, conversation, role="assistant", content=content, status=reply_status, model=model
+        )
+        db.commit()
+        return MessageOut.model_validate(message).model_dump(mode="json")
+
+
+@router.post("/conversations/{conversation_id}/messages")
+def send_message(
+    conversation_id: int,
+    body: MessageCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    provider: AIProvider = Depends(get_ai_provider),
+) -> StreamingResponse:
+    settings = request.app.state.settings
+    session_factory = request.app.state.session_factory
+    conversation = _get_or_404(db, conversation_id)
+
+    history = service.build_history(conversation.messages, settings.ai_history_messages)
+    user_message = service.add_message(db, conversation, role="user", content=body.content)
+    db.commit()
+
+    prompt = [
+        ChatMessage("system", build_system_prompt(local_now(settings.timezone), settings.timezone)),
+        *history,
+        ChatMessage("user", body.content),
+    ]
+    first_event = {
+        "message": MessageOut.model_validate(user_message).model_dump(mode="json"),
+        "conversation_title": conversation.title,
+    }
+
+    async def event_stream() -> AsyncIterator[str]:
+        yield _sse("user_message", first_event)
+
+        parts: list[str] = []
+        error: str | None = None
+        try:
+            try:
+                async for chunk in provider.stream_chat(prompt):
+                    parts.append(chunk)
+                    yield _sse("token", {"text": chunk})
+            except AIProviderError as exc:
+                error = str(exc)
+                logger.warning("Chat reply failed: %s", error)
+        except BaseException:
+            # The client went away (Stop button, closed tab): keep what was written.
+            if parts:
+                _save_assistant_reply(
+                    session_factory, conversation_id,
+                    content="".join(parts), reply_status="interrupted", model=provider.model,
+                )
+            raise
+
+        saved = _save_assistant_reply(
+            session_factory, conversation_id,
+            content="".join(parts),
+            reply_status="error" if error else "complete",
+            model=provider.model,
+        )
+        if error:
+            yield _sse("error", {"error": error, "message": saved})
+        else:
+            yield _sse("done", {"message": saved})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
