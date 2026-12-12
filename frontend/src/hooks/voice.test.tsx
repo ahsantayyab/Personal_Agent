@@ -280,8 +280,9 @@ class FakeSynth {
   cancel() {
     this.cancelled += 1;
   }
+  voices: SpeechSynthesisVoice[] = [];
   getVoices() {
-    return [];
+    return this.voices;
   }
 }
 
@@ -291,7 +292,8 @@ class FakeUtterance {
   pitch = 1;
   voice: unknown = null;
   onend: (() => void) | null = null;
-  onerror: (() => void) | null = null;
+  onerror: ((event?: { error: string }) => void) | null = null;
+  onstart: (() => void) | null = null;
   constructor(public text: string) {}
 }
 
@@ -398,5 +400,69 @@ describe("speaking", () => {
     act(() => current().hear("aaj mausam acha hai kya")); // much later: the user's own question
     expect(heard.at(-1)).toBe("aaj mausam acha hai kya");
     vi.restoreAllMocks();
+  });
+
+  describe("when the online voice fails", () => {
+    const online = { name: "Microsoft Neerja Online (Natural) - English (India)", lang: "en-IN", localService: false };
+    const local = { name: "Microsoft Heera - English (India)", lang: "en-IN", localService: true };
+
+    beforeEach(() => {
+      synth.voices = [online, local] as unknown as SpeechSynthesisVoice[];
+    });
+
+    it("says it again with Windows' own voice after an error", () => {
+      render(
+        <VoiceProvider>
+          <Speaker heard={[]} />
+        </VoiceProvider>,
+      );
+      act(() => screen.getByText("talk").click());
+      const first = synth.spoken[0] as unknown as FakeUtterance;
+      expect((first.voice as { name: string }).name).toContain("Neerja");
+      act(() => first.onerror?.({ error: "network" }));
+      const retried = synth.spoken.slice(-2) as unknown as FakeUtterance[];
+      expect(retried.map((u) => (u.voice as { name: string }).name)).toEqual([local.name, local.name]);
+      expect(retried[0].text).toBe(first.text);
+
+      // The next reply uses the local voice straight away.
+      act(() => screen.getByText("talk").click());
+      expect(((synth.spoken.at(-1) as unknown as FakeUtterance).voice as { name: string }).name).toBe(local.name);
+    });
+
+    it("switches when the online voice never starts", () => {
+      vi.useFakeTimers();
+      try {
+        render(
+          <VoiceProvider>
+            <Speaker heard={[]} />
+          </VoiceProvider>,
+        );
+        act(() => screen.getByText("talk").click());
+        const before = synth.spoken.length;
+        act(() => vi.advanceTimersByTime(7000));
+        expect(synth.spoken.length).toBeGreaterThan(before);
+        expect(((synth.spoken.at(-1) as unknown as FakeUtterance).voice as { name: string }).name).toBe(local.name);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the online voice when it starts fine", () => {
+      vi.useFakeTimers();
+      try {
+        render(
+          <VoiceProvider>
+            <Speaker heard={[]} />
+          </VoiceProvider>,
+        );
+        act(() => screen.getByText("talk").click());
+        act(() => (synth.spoken[0] as unknown as FakeUtterance).onstart?.());
+        const before = synth.spoken.length;
+        act(() => vi.advanceTimersByTime(7000));
+        expect(synth.spoken.length).toBe(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

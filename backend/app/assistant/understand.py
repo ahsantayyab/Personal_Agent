@@ -11,7 +11,7 @@ from typing import Any
 
 from app.ai.cloud import FallbackProvider
 from app.ai.provider import AIProvider, AIProviderError, ChatMessage
-from app.assistant.intents import KNOWN_SITES, YES_WORD_RE, Intent
+from app.assistant.intents import KNOWN_SITES, YES_WORD_RE, Intent, is_hearing_question
 
 logger = logging.getLogger("alexa.assistant")
 
@@ -209,6 +209,8 @@ async def understand(
         logger.info("Cloud understanding unavailable (%s); using rules", exc)
         return None
     intent = intent_from_json(data, has_pending=has_pending, results=results)
+    if intent is not None and intent.kind == "media" and is_hearing_question(text):
+        intent = Intent("chat")  # "awaz aa rahi hai?" is a question, not a volume command
     if intent is not None and intent.kind == "confirm" and not YES_WORD_RE.search(text):
         logger.info("Cloud said confirm without a yes-word; not approving")
         intent = None

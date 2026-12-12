@@ -142,6 +142,22 @@ export function pickVoice(
   );
 }
 
+/** A voice that works without internet (Windows' own voices), for when online voices fail. */
+export function pickLocalVoice(voices: SpeechSynthesisVoice[], lang: string): SpeechSynthesisVoice | undefined {
+  const local = voices.filter((v) => v.localService || !isNaturalVoice(v));
+  const base = lang.slice(0, 2).toLowerCase();
+  return (
+    local.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ??
+    local.find((v) => v.lang.toLowerCase().startsWith(base)) ??
+    local.find((v) => v.lang.toLowerCase().startsWith("en"))
+  );
+}
+
+/** After an online voice failed, use the local voice for this long. */
+const LOCAL_VOICE_MS = 10 * 60_000;
+/** If speech hasn't started this long after being queued, the online voice is stuck. */
+const SPEECH_START_TIMEOUT_MS = 6000;
+
 type UtteranceHandler = (text: string) => void;
 
 export interface SpeechStream {
@@ -239,6 +255,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
   const queueRef = useRef<string[]>([]);
   const speakTokenRef = useRef(0);
   const lastActivityRef = useRef(Date.now());
+  const localVoiceUntilRef = useRef(0);
   const musicTimer = useRef<number | undefined>(undefined);
   const unhandledRef = useRef(onUnhandledUtterance);
   unhandledRef.current = onUnhandledUtterance;
@@ -451,16 +468,24 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     if (!settingsRef.current.bargeIn) stopRecognition(); // without barge-in, don't hear herself
 
     const { lang, voiceName, rate, pitch } = settingsRef.current;
-    const voice = pickVoice(voicesRef.current, lang, voiceName);
+    const useLocal = () => Date.now() < localVoiceUntilRef.current;
+    let voice = useLocal()
+      ? pickLocalVoice(voicesRef.current, lang) ?? pickVoice(voicesRef.current, lang, voiceName)
+      : pickVoice(voicesRef.current, lang, voiceName);
     let buffer = "";
     let queued = 0;
     let ended = false;
+    let started = false;
+    let switched = false;
     let safety: number | undefined;
+    let startCheck: number | undefined;
+    const pending: { text: string; done: boolean }[] = [];
     let resolveDone: () => void = () => {};
     const done = new Promise<void>((resolve) => (resolveDone = resolve));
 
     const finish = () => {
       window.clearTimeout(safety);
+      window.clearTimeout(startCheck);
       if (token === speakTokenRef.current) {
         speakingRef.current = false;
         echoUntilRef.current = Date.now() + ECHO_TAIL_MS; // the mic may still deliver her words
@@ -472,22 +497,64 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       resolveDone();
     };
 
+    const enqueue = (chunk: string) => {
+      const item = { text: chunk, done: false };
+      pending.push(item);
+      queued += 1;
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      utterance.lang = voice?.lang ?? lang;
+      if (voice) utterance.voice = voice;
+      utterance.rate = rate;
+      utterance.pitch = pitch;
+      utterance.onstart = () => {
+        started = true;
+      };
+      const settle = () => {
+        item.done = true;
+        queued -= 1;
+        if (ended && queued === 0) finish();
+      };
+      utterance.onend = settle;
+      utterance.onerror = (event) => {
+        const code = (event as SpeechSynthesisErrorEvent | undefined)?.error ?? "";
+        if (code !== "interrupted" && code !== "canceled") {
+          reportVoiceEvent("tts-error", `${code} ${voice?.name ?? ""}`);
+          item.done = false; // not heard: say it again with the local voice
+          switchToLocal();
+        }
+        settle();
+      };
+      window.speechSynthesis.speak(utterance);
+    };
+
+    /** The online voice failed or is stuck: say everything not yet heard with Windows' own voice. */
+    const switchToLocal = () => {
+      if (switched || token !== speakTokenRef.current) return;
+      const local = pickLocalVoice(voicesRef.current, lang);
+      if (!local || local === voice) return;
+      switched = true;
+      localVoiceUntilRef.current = Date.now() + LOCAL_VOICE_MS;
+      const unheard = pending.filter((item) => !item.done).map((item) => item.text);
+      pending.forEach((item) => (item.done = true));
+      voice = local;
+      window.speechSynthesis.cancel(); // drop the failing voice's queue (they settle as "canceled")
+      unheard.forEach(enqueue); // counted right away, so speech isn't "finished" early
+    };
+
     const say = (piece: string) => {
       const clean = textForSpeech(piece);
       if (!clean || token !== speakTokenRef.current) return;
       for (const chunk of speechChunks(clean)) {
         spokenTextRef.current = (spokenTextRef.current + " " + chunk).slice(-1500);
-        queued += 1;
-        const utterance = new SpeechSynthesisUtterance(chunk);
-        utterance.lang = voice?.lang ?? lang;
-        if (voice) utterance.voice = voice;
-        utterance.rate = rate;
-        utterance.pitch = pitch;
-        utterance.onend = utterance.onerror = () => {
-          queued -= 1;
-          if (ended && queued === 0) finish();
-        };
-        window.speechSynthesis.speak(utterance);
+        enqueue(chunk);
+      }
+      if (startCheck === undefined) {
+        startCheck = window.setTimeout(() => {
+          if (!started && token === speakTokenRef.current) {
+            reportVoiceEvent("tts-stalled", voice?.name ?? "");
+            switchToLocal();
+          }
+        }, SPEECH_START_TIMEOUT_MS);
       }
       // Some browsers never fire `end`; don't stay "speaking" forever.
       window.clearTimeout(safety);

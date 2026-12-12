@@ -226,3 +226,22 @@ def test_play_result_reports_song_duration(client: TestClient, browser) -> None:
     chat.say("youtube pe atif aslam ke songs search karo")
     played = chat.say("teesra wala chala do")
     assert played["action"]["result"]["duration"] == FAKE_VIDEOS[2]["duration"]
+
+
+@pytest.mark.parametrize(
+    "text", ["awaaz AA rahi hai", "awaz nahi aa rahi mujhe", "AAP kuchh bolo", "meri avaz nahi hai abhi"]
+)
+def test_cant_hear_you_never_presses_volume_keys(cloud_client, media_keys, text) -> None:
+    client, cloud, _ = cloud_client
+    cloud.json_reply = {"intent": "media", "command": "mute"}  # the model gets it wrong
+    cloud.reply = "Ji, main bol rahi hoon. Kya ab meri awaz aa rahi hai?"
+    message = Chat(client).say(text)
+    assert media_keys.pressed == []
+    assert message["action"] is None
+    assert message["content"].startswith("Ji, main bol rahi hoon")
+
+
+@pytest.mark.parametrize(("text", "key"), [("awaz kam karo", "volume_down"), ("sound mute karo", "mute")])
+def test_real_volume_commands_still_work(client: TestClient, media_keys, text, key) -> None:
+    Chat(client).say(text)
+    assert media_keys.pressed and media_keys.pressed[0][0] == key

@@ -231,7 +231,28 @@ def _ordinal(match: re.Match[str]) -> int | None:
     return None
 
 
+# "awaz aa rahi hai?", "awaz nahi aa rahi", "kuch bolo": the user can't hear Alexa. That is a
+# question to answer out loud, never a reason to press volume or mute keys.
+HEARING_RE = re.compile(
+    r"\b(?:awaz|aawaz|awaaz|aavaz|avaz|voice|sound)\b.*\b(?:aa|aati|aata|aa\s*rahi|aa\s*raha|sunai|sunayi|"
+    r"sun\s*(?:nahi|nahin)|nahi\s+hai|nahin\s+hai)\b"
+    r"|\b(?:kuch|kuchh|kch)\s+bolo\b|\bbolo\s+na\b|\bbol\s*(?:kyun|kyon)\s+nahi\b|\bcan'?t\s+hear\s+you\b",
+    re.IGNORECASE,
+)
+CONTROL_VERB_RE = re.compile(
+    r"\b(?:barhao|barha|badhao|badha|tez|kam|kum|ghatao|up|down|increase|decrease|mute\s+karo|band\s+karo|"
+    r"full|set|\d{1,3})\b",
+    re.IGNORECASE,
+)
+
+
+def is_hearing_question(text: str) -> bool:
+    return bool(HEARING_RE.search(text)) and not CONTROL_VERB_RE.search(text)
+
+
 def detect_media(text: str) -> Intent | None:
+    if is_hearing_question(text):
+        return None
     if VOLUME_RE.search(text):
         number = PERCENT_RE.search(text)
         amount = int(number.group(1)) if number and int(number.group(1)) <= 100 else None
