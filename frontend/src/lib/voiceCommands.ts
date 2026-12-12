@@ -30,3 +30,20 @@ export function afterWakeWord(text: string): string | null {
   if (!match) return null;
   return text.slice(match.index + match[0].length).trim();
 }
+
+/**
+ * Short music controls that work during music mode even without saying "Alexa" first
+ * ("pause karo", "agla gaana", "awaz kam karo"). Only whole short sentences count, so
+ * song lyrics rarely match.
+ */
+const MUSIC_CONTROL_RE =
+  /^\W*(?:(?:gaana|gana|song|music|video)\s+)?(?:pause|ruko|roko|rok\s*do|band\s*kar\s*do|band\s*karo|stop|resume|next|agla|agli|previous|pichla|volume|awaz|aawaz|awaaz|sound)\b[\w\s]*$/i;
+
+export function isMusicControl(text: string): boolean {
+  return text.trim().split(/\s+/).length <= 5 && MUSIC_CONTROL_RE.test(text);
+}
+
+/** "pause / ruko / band karo / stop": the music stops, so music mode can end. */
+export function stopsMusic(text: string): boolean {
+  return /\b(?:pause|ruko|roko|rok\s*do|band|stop)\b/i.test(text);
+}

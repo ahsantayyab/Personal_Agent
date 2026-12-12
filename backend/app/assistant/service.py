@@ -455,7 +455,11 @@ async def handle_intent(
                 if results else "Pehle YouTube par kuch search karwayein, phir number batayein."
             )
         video = results[intent.number - 1]
-        direct = ("youtube_play", YoutubePlayPayload(video_id=video["id"], title=video["title"]))
+        duration = video.get("duration")
+        direct = ("youtube_play", YoutubePlayPayload(
+            video_id=video["id"], title=video["title"],
+            duration=int(duration) if isinstance(duration, (int, float)) and duration > 0 else None,
+        ))
 
     if intent.kind in ("remember", "forget", "list_memories", "plan_day", "reschedule_task"):
         return _memory_or_planning(intent, text, session_factory, timezone, now_local, conversation_id)

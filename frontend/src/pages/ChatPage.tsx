@@ -53,6 +53,7 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
   const send = sendNow;
 
   // Hands-free: everything the user says arrives here (queued while a reply is running).
+  const musicHintRef = useRef(false);
   const streamingRef = useRef(chat.streaming);
   streamingRef.current = chat.streaming;
   const sendRef = useRef(sendNow);
@@ -101,8 +102,19 @@ export function ChatPage({ aiStatus }: { aiStatus: AiStatus | null }) {
       const action = lastMessage.action;
       const shouldSpeak = viaVoice || voice.settings.speakReplies;
       if (action?.kind === "youtube_play" && action.status === "done") {
-        // A song is starting: only "Alexa, …" counts from now on, so lyrics aren't commands.
-        if (voice.mode !== "off") voice.setMusicMode(true);
+        // A song is starting: only "Alexa, …" (or "pause karo") counts until it ends, so lyrics
+        // aren't commands. Say so once, otherwise Alexa seems to ignore the user.
+        if (voice.mode !== "off") {
+          const seconds = Number(action.result?.duration) || null;
+          if (!musicHintRef.current) {
+            musicHintRef.current = true;
+            void voice.speak("Chala diya. Gaane ke dauran pehle Alexa boliye, phir apni baat.").then(() =>
+              voice.setMusicMode(true, seconds),
+            );
+          } else {
+            voice.setMusicMode(true, seconds);
+          }
+        }
       } else if (action?.kind === "media" && action.status === "done") {
         // The effect speaks for itself; talking over the music would be annoying.
       } else if (shouldSpeak) {

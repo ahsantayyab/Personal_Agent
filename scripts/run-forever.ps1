@@ -6,6 +6,8 @@
     Output goes to data\logs\alexa.log (rotated at 5 MB). Secrets are redacted by Alexa's logger.
 #>
 $ErrorActionPreference = "Stop"
+# A Ctrl+C sent to the hidden console (it also reaches uvicorn) must not kill the supervisor itself.
+try { [Console]::TreatControlCAsInput = $true } catch { }
 $Root = Split-Path -Parent $PSScriptRoot
 $Backend = Join-Path $Root "backend"
 $Python = Join-Path $Backend ".venv\Scripts\python.exe"

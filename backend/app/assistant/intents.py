@@ -170,6 +170,13 @@ YES_RE = re.compile(
     r"(?:\s+(?:hai|he|h|kar\s*do|kardo|krdo|ji|please|plz|do|karo|kro|haan|kar\s*lo))*\W*$",
     re.IGNORECASE,
 )
+# A yes-word anywhere in the sentence. The cloud model may only approve a card when one is present,
+# so a misheard or echoed sentence can never approve an action.
+YES_WORD_RE = re.compile(
+    r"\b(?:haan|han|haa|ha|ji|jee|yes|yeah|yep|ok|okay|theek|thik|sure|done|bilkul|zaroor|approve|confirm|"
+    r"kar\s*do|kardo|krdo|kr\s*do|laga\s*do|chala\s*do|khol\s*do|go\s+ahead)\b",
+    re.IGNORECASE,
+)
 NO_RE = re.compile(
     r"^\W*(?:nahi|nahin|nai|na|no|nope|mat|mat\s+karo|rehne\s+do|rehnay\s+do|cancel|chhoro|chodo|chhor\s*do|reject)"
     r"(?:\s+(?:karo|kro|do|ji|please|yaar|isay|ise|isko|rehne\s+do|rehnay\s+do|mat\s+karo|cancel\s+karo|thanks))*\W*$",

@@ -218,6 +218,7 @@ class YoutubeResultsExecutor(ActionExecutor):
 class YoutubePlayPayload(BaseModel):
     video_id: Annotated[str, StringConstraints(pattern=VIDEO_ID_RE)] | None = None
     title: Annotated[str, StringConstraints(max_length=200)] = ""
+    duration: int | None = Field(default=None, ge=0, le=24 * 3600)  # seconds, when known
     # Without a video_id: play the top result for this query.
     query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
 
@@ -231,16 +232,18 @@ class YoutubePlayExecutor(ActionExecutor):
         return f"Play “{payload.title or payload.query}” on YouTube"
 
     def execute(self, ctx: ExecutionContext, payload: YoutubePlayPayload) -> dict[str, Any]:
-        video_id, title = payload.video_id, payload.title
+        video_id, title, duration = payload.video_id, payload.title, payload.duration
         if not video_id:
             if not payload.query or ctx.youtube_search is None:
                 raise RuntimeError("Nothing to play")
             found = ctx.youtube_search(payload.query, 1)
             if not found:
                 raise RuntimeError(f"No YouTube video found for “{payload.query}”")
-            video_id, title = found[0]["id"], found[0]["title"]
+            video_id, title, duration = found[0]["id"], found[0]["title"], found[0].get("duration")
         url = youtube_watch_url(video_id)
-        return {"opened": bool(ctx.open_url(url)), "url": url, "video_id": video_id, "title": title}
+        # duration lets the app leave "music mode" by itself when the song is over.
+        return {"opened": bool(ctx.open_url(url)), "url": url, "video_id": video_id, "title": title,
+                "duration": duration if isinstance(duration, (int, float)) and duration > 0 else None}
 
     def verify(self, ctx: ExecutionContext, payload: YoutubePlayPayload, result: dict[str, Any]):
         if result.get("opened"):

@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { afterWakeWord, isMuteCommand, isUnmuteCommand } from "../lib/voiceCommands";
-import { isEcho, pickVoice, speechChunks, textForSpeech, useVoice, VoiceProvider } from "./voice";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterWakeWord, isMusicControl, isMuteCommand, isUnmuteCommand } from "../lib/voiceCommands";
+import { ECHO_TAIL_MS, isEcho, pickVoice, RECOGNITION_STALL_MS, speechChunks, textForSpeech, useVoice, VoiceProvider } from "./voice";
 
 describe("voice phrases", () => {
   it.each(["mute", "Mute ho jao", "chup ho jao", "Alexa mute", "mat suno", "stop listening"])(
@@ -16,6 +16,16 @@ describe("voice phrases", () => {
 
   it.each(["unmute", "ab mujhe suno", "Alexa suno", "hey alexa", "suno"])("'%s' unmutes", (text) =>
     expect(isUnmuteCommand(text)).toBe(true),
+  );
+
+  it.each(["pause karo", "gaana band karo", "agla gaana", "awaz kam karo", "volume 40 kar do"])(
+    "'%s' is a music control",
+    (text) => expect(isMusicControl(text)).toBe(true),
+  );
+
+  it.each(["tum hi ho ab tum hi ho", "dil dil pakistan jaan jaan pakistan", "ruko na jao abhi mere paas baitho yahan"])(
+    "lyrics '%s' are not a music control",
+    (text) => expect(isMusicControl(text)).toBe(false),
   );
 
   it("does not treat a request that starts with hey Alexa as unmute", () => {
@@ -102,6 +112,18 @@ function Probe({ heard }: { heard: string[] }) {
   );
 }
 
+function MusicProbe({ heard }: { heard: string[] }) {
+  const voice = useVoice();
+  voice.setUtteranceHandler((text) => heard.push(text));
+  return (
+    <div>
+      <span data-testid="music">{voice.musicMode ? "on" : "off"}</span>
+      <button onClick={voice.startHandsFree}>start</button>
+      <button onClick={() => voice.setMusicMode(true, 60)}>music</button>
+    </div>
+  );
+}
+
 describe("hands-free listening", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -150,6 +172,65 @@ describe("hands-free listening", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
     expect(FakeRecognition.instances.length).toBe(2);
     expect(current()).not.toBe(first);
+  });
+
+  it("restarts a recognizer that went silent without ending", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <VoiceProvider>
+          <Probe heard={[]} />
+        </VoiceProvider>,
+      );
+      act(() => screen.getByText("start").click());
+      const stalled = current();
+      act(() => vi.advanceTimersByTime(RECOGNITION_STALL_MS + 6000));
+      expect(stalled.running).toBe(false);
+      expect(current()).not.toBe(stalled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("music mode: lyrics ignored, short controls and 'Alexa …' work, ends when the song is over", () => {
+    vi.useFakeTimers();
+    try {
+      const heard: string[] = [];
+      render(
+        <VoiceProvider>
+          <MusicProbe heard={heard} />
+        </VoiceProvider>,
+      );
+      act(() => screen.getByText("start").click());
+      act(() => screen.getByText("music").click()); // a 60-second song
+      act(() => current().hear("tum hi ho ab tum hi ho"));
+      expect(heard).toEqual([]);
+      act(() => current().hear("awaz kam karo"));
+      act(() => current().hear("Alexa, kal ka plan banao"));
+      expect(heard).toEqual(["awaz kam karo", "kal ka plan banao"]);
+      expect(screen.getByTestId("music")).toHaveTextContent("on");
+
+      act(() => vi.advanceTimersByTime(80_000)); // song over
+      expect(screen.getByTestId("music")).toHaveTextContent("off");
+      act(() => current().hear("aaj kya karna hai"));
+      expect(heard.at(-1)).toBe("aaj kya karna hai");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("'pause karo' during a song ends music mode", () => {
+    const heard: string[] = [];
+    render(
+      <VoiceProvider>
+        <MusicProbe heard={heard} />
+      </VoiceProvider>,
+    );
+    act(() => screen.getByText("start").click());
+    act(() => screen.getByText("music").click());
+    act(() => current().hear("pause karo"));
+    expect(heard).toEqual(["pause karo"]);
+    expect(screen.getByTestId("music")).toHaveTextContent("off");
   });
 
   it("remembers hands-free across restarts", () => {
@@ -268,5 +349,29 @@ describe("speaking", () => {
     expect(synth.cancelled).toBeGreaterThan(cancelsBefore);
     expect(screen.getByTestId("mode")).toHaveTextContent("listening");
     expect(heard).toEqual(["bas karo awaz kam karo"]);
+  });
+
+  it("ignores her own words that the mic delivers just after she stopped talking", () => {
+    const heard: string[] = [];
+    render(
+      <VoiceProvider>
+        <Speaker heard={heard} />
+      </VoiceProvider>,
+    );
+    act(() => screen.getByText("start").click());
+    act(() => screen.getByText("talk").click());
+    act(() => synth.spoken.forEach((u) => u.onend?.(new Event("end") as SpeechSynthesisEvent)));
+    expect(screen.getByTestId("mode")).toHaveTextContent("listening");
+
+    act(() => current().hear("Aaj mausam bohat acha hai dhoop niklegi")); // late echo
+    expect(heard).toEqual([]);
+    act(() => current().hear("youtube pe naat lagao")); // the user, right after
+    expect(heard).toEqual(["youtube pe naat lagao"]);
+
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + ECHO_TAIL_MS + 1000);
+    act(() => current().hear("aaj mausam acha hai kya")); // much later: the user's own question
+    expect(heard.at(-1)).toBe("aaj mausam acha hai kya");
+    vi.restoreAllMocks();
   });
 });

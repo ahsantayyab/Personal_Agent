@@ -12,6 +12,17 @@ $Root = Split-Path -Parent $PSScriptRoot
 $EdgeProfile = Join-Path $Root "data\edge-profile"
 $Url = "http://127.0.0.1:8000/#/chat"
 
+# Only one launcher at a time (clicking the shortcut several times must not open several windows).
+$mutex = New-Object System.Threading.Mutex($false, "Local\AlexaSNA-open")
+if (-not $mutex.WaitOne(0)) { exit 0 }
+
+function Get-AlexaWindow {
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
+        Where-Object { $_.CommandLine -like "*$EdgeProfile*" -and $_.CommandLine -like "*--app=*" } |
+        ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } |
+        Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+}
+
 $edge = @(
     (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe" -ErrorAction SilentlyContinue).'(default)',
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
@@ -23,6 +34,13 @@ if (-not $edge) { throw "Microsoft Edge was not found." }
 for ($i = 0; $i -lt 30; $i++) {
     try { Invoke-WebRequest "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2 | Out-Null; break }
     catch { Start-Sleep -Seconds 2 }
+}
+
+# Already open: bring it to the front instead of opening a second window.
+$open = Get-AlexaWindow
+if ($open) {
+    (New-Object -ComObject WScript.Shell).AppActivate($open.Id) | Out-Null
+    exit 0
 }
 
 New-Item -ItemType Directory -Force $EdgeProfile | Out-Null

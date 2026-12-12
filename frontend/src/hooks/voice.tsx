@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { afterWakeWord, isMuteCommand, isUnmuteCommand } from "../lib/voiceCommands";
+import { afterWakeWord, isMusicControl, isMuteCommand, isUnmuteCommand, stopsMusic } from "../lib/voiceCommands";
 
 /**
  * Hands-free voice, like a smart speaker, using the browser's Web Speech API:
@@ -31,6 +31,13 @@ export interface VoiceSettings {
 }
 
 export type VoiceMode = "off" | "listening" | "muted" | "speaking";
+
+/** The recognizer delivers its final text ~1 s after the sound: Alexa's echo can arrive after she stopped. */
+export const ECHO_TAIL_MS = 4000;
+/** Edge sometimes stops delivering anything without ending the session: restart after this long. */
+export const RECOGNITION_STALL_MS = 45_000;
+/** Music mode ends by itself this long after a song of unknown length started. */
+const MUSIC_DEFAULT_MS = 6 * 60_000;
 
 const STORAGE_KEY = "alexa.voice";
 const DEFAULTS: VoiceSettings = {
@@ -163,7 +170,8 @@ interface VoiceContextValue {
   stopHandsFree: () => void;
   mute: () => void;
   unmute: () => void;
-  setMusicMode: (on: boolean) => void;
+  /** `seconds`: the song's length, so music mode ends by itself when it is over. */
+  setMusicMode: (on: boolean, seconds?: number | null) => void;
   speak: (text: string) => Promise<void>;
   beginSpeech: () => SpeechStream;
   stopSpeaking: () => void;
@@ -216,6 +224,8 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
   const handlerRef = useRef<UtteranceHandler | null>(null);
   const queueRef = useRef<string[]>([]);
   const speakTokenRef = useRef(0);
+  const lastActivityRef = useRef(Date.now());
+  const musicTimer = useRef<number | undefined>(undefined);
   const unhandledRef = useRef(onUnhandledUtterance);
   unhandledRef.current = onUnhandledUtterance;
 
@@ -289,15 +299,16 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
         return;
       }
       if (musicRef.current) {
-        // Music mode: only "Alexa ..." counts, so lyrics aren't taken as commands.
-        const command = afterWakeWord(text);
+        // Music mode: only "Alexa ..." (or a short control like "pause karo") counts,
+        // so lyrics aren't taken as commands.
+        const command = afterWakeWord(text) ?? (isMusicControl(text) ? text : null);
         if (command === null) return;
         if (!command || isUnmuteCommand(text)) {
-          musicRef.current = false;
-          setMusicModeState(false);
+          setMusicModeRef.current(false);
           if (!command) void speakRef.current("Ji?");
           return;
         }
+        if (stopsMusic(command)) setMusicModeRef.current(false); // paused: listen normally again
         text = command;
       } else {
         if (isUnmuteCommand(text)) return; // "Alexa suno" while already listening
@@ -313,8 +324,11 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     [deliver],
   );
 
-  // Text Alexa is currently saying: what the mic hears that matches it is her own echo.
+  // What Alexa said recently, and until when the mic may still hear it: matching text is her own echo.
   const spokenTextRef = useRef("");
+  const echoUntilRef = useRef(0);
+  const inEchoWindow = () => speakingRef.current || Date.now() < echoUntilRef.current;
+  const setMusicModeRef = useRef<(on: boolean, seconds?: number | null) => void>(() => {});
   const interruptRef = useRef<() => void>(() => {});
 
   const startRecognition = useCallback(() => {
@@ -326,14 +340,20 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     recognition.interimResults = true;
 
     const take = (transcript: string) => {
-      if (speakingRef.current) {
-        if (isEcho(transcript, spokenTextRef.current)) return;
-        interruptRef.current(); // the user talked over Alexa
-      }
+      if (inEchoWindow() && isEcho(transcript, spokenTextRef.current)) return; // her own voice
+      if (speakingRef.current) interruptRef.current(); // the user talked over Alexa
       handleFinal(transcript);
     };
 
+    const alive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    recognition.onstart = alive;
+    recognition.onaudiostart = alive;
+    recognition.onspeechstart = alive;
+
     recognition.onresult = (event) => {
+      alive();
       backoffRef.current = 250;
       let pending = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -351,9 +371,11 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
           return;
         }
       }
+      if (pending && inEchoWindow() && isEcho(pending, spokenTextRef.current)) pending = "";
       setInterim(mutedRef.current ? "" : pending);
     };
     recognition.onerror = (event) => {
+      alive();
       if (FATAL_ERRORS[event.error]) {
         wantRef.current = false;
         setListeningOn(false);
@@ -365,6 +387,8 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       // "no-speech" and "aborted" are normal in a continuous session: just restart.
     };
     recognition.onend = () => {
+      alive();
+      if (recognitionRef.current !== recognition) return; // an old, replaced session
       recognitionRef.current = null;
       setInterim("");
       if (wantRef.current && (!speakingRef.current || settingsRef.current.bargeIn)) {
@@ -373,6 +397,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     };
 
     recognitionRef.current = recognition;
+    alive();
     try {
       recognition.start();
       setError((current) => (current?.startsWith("Speech recognition needs internet") ? null : current));
@@ -389,7 +414,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     speakTokenRef.current += 1;
     window.speechSynthesis.cancel();
     speakingRef.current = false;
-    spokenTextRef.current = "";
+    echoUntilRef.current = Date.now() + ECHO_TAIL_MS;
     setSpeaking(false);
     if (wantRef.current) startRecognition();
   }, [canSpeak, startRecognition]);
@@ -404,8 +429,8 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
 
     const token = ++speakTokenRef.current;
     window.speechSynthesis.cancel();
+    if (!inEchoWindow()) spokenTextRef.current = ""; // else the previous sentence can still echo
     speakingRef.current = true;
-    spokenTextRef.current = "";
     setSpeaking(true);
     if (!settingsRef.current.bargeIn) stopRecognition(); // without barge-in, don't hear herself
 
@@ -422,7 +447,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       window.clearTimeout(safety);
       if (token === speakTokenRef.current) {
         speakingRef.current = false;
-        spokenTextRef.current = "";
+        echoUntilRef.current = Date.now() + ECHO_TAIL_MS; // the mic may still deliver her words
         setSpeaking(false);
         if (wantRef.current && !recognitionRef.current) {
           restartTimer.current = window.setTimeout(startRecognition, 300);
@@ -435,7 +460,7 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       const clean = textForSpeech(piece);
       if (!clean || token !== speakTokenRef.current) return;
       for (const chunk of speechChunks(clean)) {
-        spokenTextRef.current += " " + chunk;
+        spokenTextRef.current = (spokenTextRef.current + " " + chunk).slice(-1500);
         queued += 1;
         const utterance = new SpeechSynthesisUtterance(chunk);
         utterance.lang = voice?.lang ?? lang;
@@ -518,10 +543,20 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
     setMuted(false);
   }, []);
 
-  const setMusicMode = useCallback((on: boolean) => {
+  const setMusicMode = useCallback((on: boolean, seconds?: number | null) => {
+    window.clearTimeout(musicTimer.current);
     musicRef.current = on;
     setMusicModeState(on);
+    if (on) {
+      // The song ends by itself: then listen normally again, without needing "Alexa".
+      const ms = seconds && seconds > 0 ? seconds * 1000 + 15_000 : MUSIC_DEFAULT_MS;
+      musicTimer.current = window.setTimeout(() => {
+        musicRef.current = false;
+        setMusicModeState(false);
+      }, ms);
+    }
   }, []);
+  setMusicModeRef.current = setMusicMode;
 
   const setUtteranceHandler = useCallback((handler: UtteranceHandler | null) => {
     handlerRef.current = handler;
@@ -530,6 +565,30 @@ export function VoiceProvider({ children, onUnhandledUtterance }: VoiceProviderP
       queued.forEach((text) => handler(text));
     }
   }, []);
+
+  // Watchdog: the browser's recognizer sometimes goes silent without an "end" event, or a restart
+  // gets lost. Then Alexa would look stuck: restart it.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!wantRef.current) return;
+      if (speakingRef.current && !settingsRef.current.bargeIn) return; // paused on purpose
+      const idle = Date.now() - lastActivityRef.current;
+      const current = recognitionRef.current;
+      if (current && idle > RECOGNITION_STALL_MS) {
+        recognitionRef.current = null;
+        current.onend = null;
+        current.abort();
+        startRecognition();
+      } else if (!current && idle > 5000) {
+        window.clearTimeout(restartTimer.current);
+        startRecognition();
+      }
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(musicTimer.current);
+    };
+  }, [startRecognition]);
 
   // Resume hands-free listening after a restart if it was on.
   useEffect(() => {

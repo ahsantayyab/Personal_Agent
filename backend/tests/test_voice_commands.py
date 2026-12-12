@@ -202,3 +202,27 @@ def test_google_search_opens_browser_directly(client: TestClient, browser, web) 
     Chat(client).say("google pe lahore weather search karo")
     assert web.queries == []
     assert browser.opened == ["https://www.google.com/search?q=lahore+weather"]
+
+
+def test_echo_or_misheard_sentence_never_approves(cloud_client, browser) -> None:
+    """Alexa's own question coming back through the mic must not count as "haan"."""
+    client, cloud, _ = cloud_client
+    cloud.json_reply = {"intent": "open_website", "site_name": "YouTube", "site_url": "https://www.youtube.com"}
+    chat = Chat(client)
+    card = chat.say("youtube open karo")
+    assert card["action"]["status"] == "awaiting"
+
+    cloud.json_reply = {"intent": "confirm"}  # the model wrongly reads the echo as a yes
+    chat.say("AAP Kaun sa gaana YouTube page")
+    assert browser.opened == []
+    assert client.get(f"/api/actions/{card['action']['id']}").json()["status"] == "awaiting"
+
+    chat.say("haan kar do")
+    assert browser.opened == ["https://www.youtube.com"]
+
+
+def test_play_result_reports_song_duration(client: TestClient, browser) -> None:
+    chat = Chat(client)
+    chat.say("youtube pe atif aslam ke songs search karo")
+    played = chat.say("teesra wala chala do")
+    assert played["action"]["result"]["duration"] == FAKE_VIDEOS[2]["duration"]

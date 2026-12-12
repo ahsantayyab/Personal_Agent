@@ -85,7 +85,9 @@ Last updated: 2026-12-12
 - [x] Replies are spoken sentence by sentence while they stream (no wait for the full answer)
 - [x] Groq backup model `gpt-oss-20b` + 429 cooldown: no slow fallback to the local model when the big model is busy
 - [x] Not understood / factual question → DuckDuckGo facts → else the cloud model's own knowledge → else opens Google
-- [x] Tests: backend 188, frontend 48; live-verified with Groq (replies 0.5–1.3 s)
+- [x] Fix "atak jati hai": her own voice arriving ~1 s after she stopped is ignored (4 s echo window); an echo can never approve a card (cloud "yes" needs a yes-word); recognizer watchdog restarts a silent mic; music mode ends with the song, and "pause karo" / "awaz kam karo" work without "Alexa"
+- [x] 24/7 hardening: supervisor ignores Ctrl+C; Task Scheduler restarts it within 5 minutes if it ever dies; the Alexa shortcut opens only one window
+- [x] Tests: backend 190, frontend 60; live-verified with Groq (replies 0.5–1.3 s)
 
 ## Milestone 2B — Agent Actions & Desktop  *(proposed, see docs/agent-actions-plan.md)*
 - [!] Your review of the plan and the order of steps
